@@ -1,0 +1,170 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>One-to-One Call — Unisphere</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="9c49469492f4072f===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'navy-900': '#1B365D',
+        'on-navy-900': '#FFFFFF',
+        'navy-800': '#244370',
+        'blue-700': '#005A9C',
+        'sky-400': '#60C1E5',
+        'on-sky-400': '#172536',
+        'ice-200': '#A0E0EF',
+        'on-ice-200': '#172536',
+        'soft-blue': '#EDF5FA',
+        'on-soft-blue': '#1B365D',
+        'success': '#21865B',
+        'on-success': '#FFFFFF',
+        'success-container': '#E6F4EE',
+        'on-success-container': '#145338',
+        'warning': '#B7791F',
+        'on-warning': '#14202F',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'danger': '#C44747',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FDECEC',
+        'on-danger-container': '#8B2626',
+        'light-primary': '#005A9C',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#EDF5FA',
+        'light-on-primary-container': '#1B365D',
+        'light-secondary': '#1B365D',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#D6E3FF',
+        'light-on-secondary-container': '#143057',
+        'light-tertiary': '#006781',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#DFF4FF',
+        'light-on-tertiary-container': '#003545',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#172536',
+        'light-surface-container-low': '#F5F8FB',
+        'light-surface-container': '#EDF5FA',
+        'light-surface-container-high': '#E3EAF0',
+        'light-on-surface-variant': '#526477',
+        'light-muted': '#5E6F82',
+        'light-outline': '#778797',
+        'light-outline-variant': '#E3EAF0',
+        'light-error': '#C44747',
+        'light-on-error': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.3px', fontWeight: '600' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-navy-900 text-on-navy-900 font-body antialiased">
+
+  <main class="min-h-screen flex flex-col justify-between p-gutter-lg max-w-6xl w-full mx-auto gap-gutter-lg">
+
+    <!-- Top Call Status Bar -->
+    <header class="flex items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <span data-design-text-token="title-md" class="font-title text-title-md text-on-navy-900">Priya Sen</span>
+        <span data-design-text-token="label-md" class="px-2.5 py-0.5 rounded-full bg-navy-800 text-ice-200 font-label text-label-md tabular-nums">04:18 • Connected</span>
+      </div>
+      <span data-design-text-token="label-md" class="px-3 py-1 rounded-full bg-navy-800 text-ice-200 font-label text-label-md">One-to-one call</span>
+    </header>
+
+    <!-- Focused Remote Video / Audio-Only Stage + Local Preview -->
+    <section class="relative flex-1 bg-navy-800 border border-light-primary rounded-lg flex flex-col items-center justify-center p-gutter-xl gap-gutter-md min-h-96">
+      <img src="https://lh3.googleusercontent.com/aida/ALJJyrDHJ8yJNkM8wHZx8IIg-Y_mAey6tLEEN_QcAxHPEmLtmkKPYXcF5ZaMLrdPEfKZjtVjX2Y1G2lv6pTm0q9wdrSx32RqZmH6GKXo0phBQVTnto8r0Gof0Vw8sEAXH6NG2yws74G5-ITPsTi7mMPwMtr56Xvnb0gWuLT2hnYAg9GyMim9jNSdWmmyF_Ggxyf1GyohMKOgtkV9Nz8kb-7y9wWaq9va4ixYHSZKgi5bC3IdMM8mEWqE" alt="Priya Sen" class="w-28 h-28 rounded-full object-cover border-4 border-sky-400" data-stitch-original-src="62ac67d225d60c4a===../../images/avatar_priya.jpg">
+      <div class="text-center flex flex-col gap-1">
+        <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-navy-900">Priya Sen</h1>
+        <p data-design-text-token="body-sm" class="font-body text-body-sm text-ice-200">Audio active • Camera off</p>
+      </div>
+
+      <!-- Local Preview Inset -->
+      <div class="absolute bottom-4 right-4 w-40 h-28 rounded-md bg-navy-900 border border-sky-400 flex flex-col items-center justify-center gap-1 p-2">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrBiL1H2yptCr3H0pSA27RGwgSpv2kSsKj4MFhfMs3jIA45Gbw7Y2jZI00KEeMRL4UIEQvBIxZ4cilSTb23QltH9CbGe5hFUY5yQ43DQbSqVWthle6bJ9QqKCwJl1CwYHR1kBYyInur_CLNbvwG48JW2TIhg1QU0A8YQVnnYbUEprktkNKVg6bvW9OO5o2Rxg1JXUlmX-ndYZ6Elt9NNmT70lHl8j58ROTMi8dhc0Afri0fBUAXD" alt="Your preview" class="w-10 h-10 rounded-full object-cover" data-stitch-original-src="cd216b99cac195fb===../../images/avatar_aarav.jpg">
+        <span data-design-text-token="label-md" class="font-label text-label-md text-ice-200">You (Preview)</span>
+      </div>
+    </section>
+
+    <!-- Call Control Bar (One-to-One Only: Mic, Camera, End Call) -->
+    <footer class="flex items-center justify-center gap-gutter-md pb-gutter-md">
+      <button type="button" aria-label="Mute microphone" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-navy-800 hover:bg-light-primary text-on-navy-900 transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">mic</span>
+      </button>
+      <button type="button" aria-label="Turn on camera" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-navy-800 hover:bg-light-primary text-on-navy-900 transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">videocam_off</span>
+      </button>
+      <button type="button" aria-label="End call" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg h-12 rounded-full bg-danger text-on-danger hover:opacity-90 font-label text-label-lg transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">call_end</span>
+        <span data-design-text-token="label-lg">End call</span>
+      </button>
+    </footer>
+
+  </main>
+
+
+
+</body></html>

@@ -1,0 +1,6 @@
+{
+  "name": "Unisphere",
+  "description": "Your campus. Connected. People, academics, communities, opportunities, and Unisphere AI for BCET.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

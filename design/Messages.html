@@ -1,0 +1,476 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Messages — Unisphere</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="9c49469492f4072f===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'navy-900': '#1B365D',
+        'on-navy-900': '#FFFFFF',
+        'navy-800': '#244370',
+        'blue-700': '#005A9C',
+        'sky-400': '#60C1E5',
+        'on-sky-400': '#172536',
+        'ice-200': '#A0E0EF',
+        'on-ice-200': '#172536',
+        'soft-blue': '#EDF5FA',
+        'on-soft-blue': '#1B365D',
+        'success': '#21865B',
+        'on-success': '#FFFFFF',
+        'success-container': '#E6F4EE',
+        'on-success-container': '#145338',
+        'warning': '#B7791F',
+        'on-warning': '#14202F',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'danger': '#C44747',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FDECEC',
+        'on-danger-container': '#8B2626',
+        'light-primary': '#005A9C',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#EDF5FA',
+        'light-on-primary-container': '#1B365D',
+        'light-secondary': '#1B365D',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#D6E3FF',
+        'light-on-secondary-container': '#143057',
+        'light-tertiary': '#006781',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#DFF4FF',
+        'light-on-tertiary-container': '#003545',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#172536',
+        'light-surface-container-low': '#F5F8FB',
+        'light-surface-container': '#EDF5FA',
+        'light-surface-container-high': '#E3EAF0',
+        'light-on-surface-variant': '#526477',
+        'light-muted': '#5E6F82',
+        'light-outline': '#778797',
+        'light-outline-variant': '#E3EAF0',
+        'light-error': '#C44747',
+        'light-on-error': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.3px', fontWeight: '600' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-surface-container-low text-light-on-surface font-body antialiased">
+
+  <div class="min-h-screen flex flex-col lg:flex-row">
+
+    <!-- Left Navigation Sidebar (Desktop) -->
+    <aside class="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 min-h-screen bg-navy-900 text-on-navy-900 border-r border-navy-800">
+      <div class="p-gutter-md flex flex-col gap-gutter-md border-b border-navy-800">
+        <a href="#dashboard" class="flex items-center gap-gutter-sm px-gutter-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded">
+          <svg class="w-8 h-8 shrink-0" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect width="32" height="32" rx="8" fill="#005A9C"></rect>
+            <circle cx="16" cy="16" r="7.5" stroke="#60C1E5" stroke-width="2"></circle>
+            <ellipse cx="16" cy="16" rx="11" ry="4.5" transform="rotate(-25 16 16)" stroke="#FFFFFF" stroke-width="1.75"></ellipse>
+            <circle cx="22.5" cy="12" r="2" fill="#A0E0EF"></circle>
+          </svg>
+          <span data-design-text-token="title-lg" class="font-title text-title-lg text-on-navy-900 tracking-tight">unisphere</span>
+        </a>
+
+        <button type="button" aria-label="Switch institution, currently BCET" class="w-full flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded bg-navy-800 hover:bg-light-primary text-on-navy-900 transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-sky-400 text-on-sky-400 font-label text-label-md shrink-0">
+              <span data-design-text-token="label-md">BC</span>
+            </span>
+            <div class="flex flex-col items-start min-w-0">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-navy-900 leading-tight">BCET</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-ice-200 truncate">Durgapur Campus</span>
+            </div>
+          </div>
+          <span class="material-symbols-outlined text-title-md text-ice-200 shrink-0" aria-hidden="true">unfold_more</span>
+        </button>
+      </div>
+
+      <nav aria-label="Primary navigation" class="flex-1 p-gutter-md flex flex-col gap-gutter-lg overflow-y-auto">
+        <div class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="px-gutter-sm font-label text-label-md text-ice-200">Workspace</span>
+          <a href="#dashboard" class="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">dashboard</span>
+            <span data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="#messages" aria-current="page" class="relative flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded bg-navy-800 text-on-navy-900 font-label text-label-lg">
+            <span class="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-full bg-sky-400" aria-hidden="true"></span>
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-title-lg text-sky-400" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">chat_bubble</span>
+              <span data-design-text-token="label-lg">Messages</span>
+            </span>
+            <span data-design-text-token="label-md" class="px-1.5 py-0.5 rounded-full bg-sky-400 text-on-sky-400 font-label text-label-md tabular-nums">3</span>
+          </a>
+          <a href="#calendar" class="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">calendar_today</span>
+            <span data-design-text-token="label-lg">Calendar</span>
+          </a>
+          <a href="#academics" class="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">school</span>
+            <span data-design-text-token="label-lg">Academics</span>
+          </a>
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="px-gutter-sm font-label text-label-md text-ice-200">Campus</span>
+          <a href="#network" class="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">group</span>
+            <span data-design-text-token="label-lg">Campus Network</span>
+          </a>
+          <a href="#clubs" class="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">groups</span>
+            <span data-design-text-token="label-lg">Clubs &amp; Communities</span>
+          </a>
+          <a href="#resources" class="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">folder_open</span>
+            <span data-design-text-token="label-lg">Resource Library</span>
+          </a>
+          <a href="#opportunities" class="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">work</span>
+            <span data-design-text-token="label-lg">Opportunities</span>
+          </a>
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="px-gutter-sm font-label text-label-md text-ice-200">Assistant</span>
+          <a href="#ai" class="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg text-sky-400" aria-hidden="true">auto_awesome</span>
+            <span data-design-text-token="label-lg">Unisphere AI</span>
+          </a>
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="px-gutter-sm font-label text-label-md text-ice-200">Personal</span>
+          <a href="#profile" class="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">person</span>
+            <span data-design-text-token="label-lg">My Profile</span>
+          </a>
+          <a href="#settings" class="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">settings</span>
+            <span data-design-text-token="label-lg">Settings</span>
+          </a>
+        </div>
+      </nav>
+
+      <div class="p-gutter-md border-t border-navy-800 flex items-center gap-gutter-sm">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrBiL1H2yptCr3H0pSA27RGwgSpv2kSsKj4MFhfMs3jIA45Gbw7Y2jZI00KEeMRL4UIEQvBIxZ4cilSTb23QltH9CbGe5hFUY5yQ43DQbSqVWthle6bJ9QqKCwJl1CwYHR1kBYyInur_CLNbvwG48JW2TIhg1QU0A8YQVnnYbUEprktkNKVg6bvW9OO5o2Rxg1JXUlmX-ndYZ6Elt9NNmT70lHl8j58ROTMi8dhc0Afri0fBUAXD" alt="Aarav Chatterjee" class="w-9 h-9 rounded-full object-cover border border-sky-400 shrink-0" data-stitch-original-src="cd216b99cac195fb===../../images/avatar_aarav.jpg">
+        <div class="flex flex-col min-w-0">
+          <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-navy-900 truncate">Aarav Chatterjee</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-ice-200 truncate">CSE • 3rd Year</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Shell Area -->
+    <div class="flex-1 flex flex-col min-w-0">
+
+      <!-- Top Utility Bar -->
+      <header class="sticky top-0 z-20 bg-light-surface border-b border-light-outline-variant px-gutter-md lg:px-gutter-xl py-3.5 flex items-center justify-between gap-gutter-md">
+        <div class="flex lg:hidden items-center gap-gutter-sm shrink-0">
+          <svg class="w-7 h-7 shrink-0" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect width="32" height="32" rx="8" fill="#1B365D"></rect>
+            <circle cx="16" cy="16" r="7.5" stroke="#60C1E5" stroke-width="2"></circle>
+            <ellipse cx="16" cy="16" rx="11" ry="4.5" transform="rotate(-25 16 16)" stroke="#FFFFFF" stroke-width="1.75"></ellipse>
+          </svg>
+          <span data-design-text-token="title-md" class="font-title text-title-md text-navy-900">unisphere</span>
+          <span data-design-text-token="label-md" class="px-2 py-0.5 rounded-full bg-soft-blue text-on-soft-blue font-label text-label-md">BCET</span>
+        </div>
+
+        <div class="hidden sm:block flex-1 max-w-xl">
+          <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="search" class="relative flex items-center w-full">
+            <span class="sr-only font-label text-label-md" data-design-text-token="label-md">Search campus</span>
+            <span class="material-symbols-outlined absolute left-3 text-light-on-surface-variant text-title-lg pointer-events-none" aria-hidden="true">search</span>
+            <input type="search" placeholder="Search people, courses, notes, or clubs..." class="w-full pl-10 pr-gutter-md py-2 rounded bg-light-surface-container-low border border-light-outline-variant text-body-md text-light-on-surface placeholder:text-light-muted focus:bg-light-surface focus:border-light-primary focus:ring-2 focus:ring-soft-blue focus:outline-none transition-colors duration-state-change">
+          </label>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm shrink-0">
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications, 2 unread" class="relative inline-flex items-center justify-center w-10 h-10 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">notifications</span>
+            <span class="absolute top-2 right-2 w-2 h-2 rounded-full bg-sky-400" aria-hidden="true"></span>
+          </button>
+
+          <button type="button" aria-label="Help and support" class="hidden sm:inline-flex items-center justify-center w-10 h-10 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">help</span>
+          </button>
+
+          <button type="button" aria-label="Open profile menu" class="inline-flex items-center gap-gutter-sm pl-1 pr-2 py-1 rounded-full hover:bg-soft-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrBiL1H2yptCr3H0pSA27RGwgSpv2kSsKj4MFhfMs3jIA45Gbw7Y2jZI00KEeMRL4UIEQvBIxZ4cilSTb23QltH9CbGe5hFUY5yQ43DQbSqVWthle6bJ9QqKCwJl1CwYHR1kBYyInur_CLNbvwG48JW2TIhg1QU0A8YQVnnYbUEprktkNKVg6bvW9OO5o2Rxg1JXUlmX-ndYZ6Elt9NNmT70lHl8j58ROTMi8dhc0Afri0fBUAXD" alt="Aarav Chatterjee" class="w-8 h-8 rounded-full object-cover border border-light-outline-variant" data-stitch-original-src="cd216b99cac195fb===../../images/avatar_aarav.jpg">
+            <span class="material-symbols-outlined text-title-md text-light-on-surface-variant hidden sm:inline" aria-hidden="true">expand_more</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Three-Column Messages Workspace -->
+      <main class="flex-1 p-gutter-md lg:p-gutter-lg pb-24 lg:pb-gutter-lg max-w-7xl w-full mx-auto">
+        <div class="bg-light-surface border border-light-outline-variant rounded-md shadow-sm grid grid-cols-1 lg:grid-cols-12 min-h-screen">
+
+          <!-- Column 1: Conversation List (3 cols) -->
+          <section aria-label="Conversations" class="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-light-outline-variant flex flex-col">
+            <header class="p-gutter-md border-b border-light-outline-variant flex items-center justify-between gap-gutter-sm">
+              <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-navy-900">Messages</h1>
+              <button type="button" aria-label="New conversation" class="inline-flex items-center justify-center w-9 h-9 rounded bg-soft-blue text-on-soft-blue hover:bg-light-primary hover:text-light-on-primary transition-colors duration-state-change">
+                <span class="material-symbols-outlined text-title-lg" aria-hidden="true">edit_square</span>
+              </button>
+            </header>
+
+            <div class="p-gutter-sm border-b border-light-outline-variant">
+              <input type="search" placeholder="Filter chats..." class="w-full px-3 py-2 rounded bg-light-surface-container-low border border-light-outline-variant text-body-sm text-light-on-surface placeholder:text-light-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus:border-light-primary">
+            </div>
+
+            <div class="flex flex-col divide-y divide-light-outline-variant">
+              <!-- Active Group Chat -->
+              <button type="button" class="p-gutter-md bg-soft-blue text-left flex items-start gap-gutter-sm">
+                <div class="w-10 h-10 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center font-label text-label-md shrink-0">
+                  <span data-design-text-token="label-md">OS</span>
+                </div>
+                <div class="flex-1 min-w-0 flex flex-col gap-gutter-xs">
+                  <div class="flex items-center justify-between gap-gutter-xs">
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm text-navy-900 truncate">CS-503 Project Group</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant tabular-nums shrink-0">11:16 AM</span>
+                  </div>
+                  <div class="flex items-center justify-between gap-gutter-xs">
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-navy-900 truncate">Priya: Uploaded Gantt charts!</span>
+                    <span data-design-text-token="label-md" class="px-1.5 py-0.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-md tabular-nums shrink-0">2</span>
+                  </div>
+                </div>
+              </button>
+
+              <!-- Direct Message 1 -->
+              <button type="button" class="p-gutter-md hover:bg-light-surface-container-low text-left flex items-start gap-gutter-sm transition-colors duration-state-change">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrBOC7ukaMLyKxvoi7CQmupktc-z9ejecuHD4DB0PEYnlu7D_CXHueBCa67RWeDWhssPhRHz7_l5W9DjjERMSQBOxEDu-h5XqtxLrKOB0PvUh1Oq7SQSsZupwuFIr9xSzebIcdjDgP4OG8gH4Xg6Xn3jZO1bNXJ0X14VOZPrZ394rVhhs4ZSV71e6E4nGcpxVmM8e47Pqs81crtVXk3AVqKq_DEu3a-qyIqK4pEtOg7laKZ-00U7" alt="Ananya Roy" class="w-10 h-10 rounded-full object-cover border border-light-outline-variant shrink-0" data-stitch-original-src="4ce764c9a7611cea===../../images/avatar_ananya.jpg">
+                <div class="flex-1 min-w-0 flex flex-col gap-gutter-xs">
+                  <div class="flex items-center justify-between gap-gutter-xs">
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm text-navy-900 truncate">Ananya Roy</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant tabular-nums shrink-0">10:05 AM</span>
+                  </div>
+                  <div class="flex items-center justify-between gap-gutter-xs">
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant truncate">See you at Robotics orientation?</span>
+                    <span data-design-text-token="label-md" class="px-1.5 py-0.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-md tabular-nums shrink-0">1</span>
+                  </div>
+                </div>
+              </button>
+
+              <!-- Direct Message 2 -->
+              <button type="button" class="p-gutter-md hover:bg-light-surface-container-low text-left flex items-start gap-gutter-sm transition-colors duration-state-change">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrCwvt-01UBnk7PwlQNIGBBpqO3XEAKPDPzvoaqSKa2S5hLNh_LhPqWKn1nRpPljI1iU-Sahwrv7wqv_1-zfiOjxmkxzaXUNDxuT5URvPjwR8tO48ZM0C2_QTv2CVKzFZagqPYj0weHHBAJJVL5DX4Up91QmKJ-qH54ajnEGTzCiyZNLoazfSq3wbJE95PMi0_4C57M9C9gHB97-htN-X65yrFxGXm2by6CZ6CX_oTriqjdYJHI" alt="Rohan Dasgupta" class="w-10 h-10 rounded-full object-cover border border-light-outline-variant shrink-0" data-stitch-original-src="4915cb7ddfe170a9===../../images/avatar_rohan.jpg">
+                <div class="flex-1 min-w-0 flex flex-col gap-gutter-xs">
+                  <div class="flex items-center justify-between gap-gutter-xs">
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm text-navy-900 truncate">Rohan Dasgupta</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant tabular-nums shrink-0">Yesterday</span>
+                  </div>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant truncate">Shared the Go backend starter repo.</span>
+                </div>
+              </button>
+            </div>
+          </section>
+
+          <!-- Column 2: Active Conversation (5 cols) -->
+          <section aria-label="Active conversation" class="lg:col-span-5 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-light-outline-variant">
+            <!-- Chat Header -->
+            <header class="p-gutter-md border-b border-light-outline-variant flex items-center justify-between gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm min-w-0">
+                <div class="w-10 h-10 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center font-label text-label-md shrink-0">
+                  <span data-design-text-token="label-md">OS</span>
+                </div>
+                <div class="flex flex-col min-w-0">
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-navy-900 truncate">CS-503 Project Group</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">3 members • Operating Systems</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-gutter-xs shrink-0">
+                <button type="button" aria-label="Start audio call" class="inline-flex items-center justify-center w-9 h-9 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">call</span>
+                </button>
+                <button type="button" aria-label="Start video call" class="inline-flex items-center justify-center w-9 h-9 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">videocam</span>
+                </button>
+              </div>
+            </header>
+
+            <!-- Message History -->
+            <div class="flex-1 p-gutter-md flex flex-col gap-gutter-md overflow-y-auto bg-light-surface-container-low">
+              <!-- Incoming Message -->
+              <div class="flex items-start gap-gutter-sm max-w-md">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrDHJ8yJNkM8wHZx8IIg-Y_mAey6tLEEN_QcAxHPEmLtmkKPYXcF5ZaMLrdPEfKZjtVjX2Y1G2lv6pTm0q9wdrSx32RqZmH6GKXo0phBQVTnto8r0Gof0Vw8sEAXH6NG2yws74G5-ITPsTi7mMPwMtr56Xvnb0gWuLT2hnYAg9GyMim9jNSdWmmyF_Ggxyf1GyohMKOgtkV9Nz8kb-7y9wWaq9va4ixYHSZKgi5bC3IdMM8mEWqE" alt="Priya Sen" class="w-8 h-8 rounded-full object-cover shrink-0" data-stitch-original-src="62ac67d225d60c4a===../../images/avatar_priya.jpg">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Priya Sen • 11:08 AM</span>
+                  <div class="p-3 rounded-md bg-light-surface border border-light-outline-variant text-body-md text-light-on-surface">
+                    <p data-design-text-token="body-md">All 14 unit tests for the Round Robin scheduler passed. I am exporting the Gantt charts now.</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Outgoing Message -->
+              <div class="flex items-end justify-end gap-gutter-sm self-end max-w-md">
+                <div class="flex flex-col items-end gap-gutter-xs">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">You • 11:12 AM</span>
+                  <div class="p-3 rounded-md bg-light-primary text-light-on-primary text-body-md">
+                    <p data-design-text-token="body-md">Great! Once the PDF finishes compiling, I will review Section 3 and submit before 5 PM.</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Incoming Message 2 -->
+              <div class="flex items-start gap-gutter-sm max-w-md">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrDHJ8yJNkM8wHZx8IIg-Y_mAey6tLEEN_QcAxHPEmLtmkKPYXcF5ZaMLrdPEfKZjtVjX2Y1G2lv6pTm0q9wdrSx32RqZmH6GKXo0phBQVTnto8r0Gof0Vw8sEAXH6NG2yws74G5-ITPsTi7mMPwMtr56Xvnb0gWuLT2hnYAg9GyMim9jNSdWmmyF_Ggxyf1GyohMKOgtkV9Nz8kb-7y9wWaq9va4ixYHSZKgi5bC3IdMM8mEWqE" alt="Priya Sen" class="w-8 h-8 rounded-full object-cover shrink-0" data-stitch-original-src="62ac67d225d60c4a===../../images/avatar_priya.jpg">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Priya Sen • 11:16 AM</span>
+                  <div class="p-3 rounded-md bg-light-surface border border-light-outline-variant text-body-md text-light-on-surface">
+                    <p data-design-text-token="body-md">Uploaded Gantt charts to the shared task folder!</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Composer -->
+            <footer class="p-gutter-md bg-light-surface border-t border-light-outline-variant flex items-center gap-gutter-sm">
+              <button type="button" aria-label="Attach file" class="inline-flex items-center justify-center w-9 h-9 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900 shrink-0">
+                <span class="material-symbols-outlined text-title-lg" aria-hidden="true">attach_file</span>
+              </button>
+              <button type="button" aria-label="Insert emoji" class="inline-flex items-center justify-center w-9 h-9 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900 shrink-0">
+                <span class="material-symbols-outlined text-title-lg" aria-hidden="true">sentiment_satisfied</span>
+              </button>
+              <input type="text" placeholder="Write a message..." class="flex-1 px-gutter-md py-2 rounded bg-light-surface-container-low border border-light-outline-variant text-body-md text-light-on-surface placeholder:text-light-muted focus:bg-light-surface focus:border-light-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+              <button type="button" aria-label="Send message" class="inline-flex items-center justify-center px-gutter-md py-2 rounded bg-light-primary text-light-on-primary hover:bg-navy-900 font-label text-label-lg transition-colors duration-state-change shrink-0">
+                <span data-design-text-token="label-lg">Send</span>
+              </button>
+            </footer>
+          </section>
+
+          <!-- Column 3: Group Details Panel (3 cols) -->
+          <aside aria-label="Conversation details" class="hidden lg:flex lg:col-span-3 flex-col p-gutter-md gap-gutter-lg">
+            <div class="flex flex-col items-center text-center gap-gutter-xs pb-gutter-md border-b border-light-outline-variant">
+              <div class="w-14 h-14 rounded-full bg-soft-blue text-on-soft-blue flex items-center justify-center font-title text-title-lg">
+                <span data-design-text-token="title-lg">OS</span>
+              </div>
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-navy-900">CS-503 Project Group</h2>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Operating Systems • Sem 5</span>
+            </div>
+
+            <div class="flex flex-col gap-gutter-sm">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Members (3)</span>
+              <div class="flex items-center gap-gutter-sm">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrBiL1H2yptCr3H0pSA27RGwgSpv2kSsKj4MFhfMs3jIA45Gbw7Y2jZI00KEeMRL4UIEQvBIxZ4cilSTb23QltH9CbGe5hFUY5yQ43DQbSqVWthle6bJ9QqKCwJl1CwYHR1kBYyInur_CLNbvwG48JW2TIhg1QU0A8YQVnnYbUEprktkNKVg6bvW9OO5o2Rxg1JXUlmX-ndYZ6Elt9NNmT70lHl8j58ROTMi8dhc0Afri0fBUAXD" alt="Aarav Chatterjee" class="w-8 h-8 rounded-full object-cover shrink-0" data-stitch-original-src="cd216b99cac195fb===../../images/avatar_aarav.jpg">
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-navy-900 truncate">Aarav Chatterjee (You)</span>
+              </div>
+              <div class="flex items-center gap-gutter-sm">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrDHJ8yJNkM8wHZx8IIg-Y_mAey6tLEEN_QcAxHPEmLtmkKPYXcF5ZaMLrdPEfKZjtVjX2Y1G2lv6pTm0q9wdrSx32RqZmH6GKXo0phBQVTnto8r0Gof0Vw8sEAXH6NG2yws74G5-ITPsTi7mMPwMtr56Xvnb0gWuLT2hnYAg9GyMim9jNSdWmmyF_Ggxyf1GyohMKOgtkV9Nz8kb-7y9wWaq9va4ixYHSZKgi5bC3IdMM8mEWqE" alt="Priya Sen" class="w-8 h-8 rounded-full object-cover shrink-0" data-stitch-original-src="62ac67d225d60c4a===../../images/avatar_priya.jpg">
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-navy-900 truncate">Priya Sen</span>
+              </div>
+              <div class="flex items-center gap-gutter-sm">
+                <div class="w-8 h-8 rounded-full bg-soft-blue text-on-soft-blue flex items-center justify-center font-label text-label-md shrink-0">
+                  <span data-design-text-token="label-md">SD</span>
+                </div>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-navy-900 truncate">Soham Dey</span>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-gutter-sm pt-gutter-md border-t border-light-outline-variant">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Shared files</span>
+              <a href="#task" class="p-2.5 rounded bg-light-surface-container-low border border-light-outline-variant flex items-center gap-gutter-sm hover:border-light-primary">
+                <span class="material-symbols-outlined text-title-lg text-light-primary" aria-hidden="true">picture_as_pdf</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-navy-900 truncate">gantt_report_v2.pdf</span>
+              </a>
+            </div>
+          </aside>
+
+        </div>
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Navigation Bar -->
+    <nav aria-label="Mobile navigation" class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-light-surface border-t border-light-outline-variant px-2 py-1.5 grid grid-cols-5 gap-1">
+      <a href="#dashboard" class="flex flex-col items-center justify-center py-1 rounded text-light-on-surface-variant hover:text-navy-900">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">home</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Home</span>
+      </a>
+      <a href="#network" class="flex flex-col items-center justify-center py-1 rounded text-light-on-surface-variant hover:text-navy-900">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">group</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Network</span>
+      </a>
+      <a href="#messages" aria-current="page" class="flex flex-col items-center justify-center py-1 rounded text-light-primary">
+        <span class="material-symbols-outlined text-title-lg" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">chat_bubble</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Messages</span>
+      </a>
+      <a href="#calendar" class="flex flex-col items-center justify-center py-1 rounded text-light-on-surface-variant hover:text-navy-900">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">calendar_today</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Calendar</span>
+      </a>
+      <a href="#more" class="flex flex-col items-center justify-center py-1 rounded text-light-on-surface-variant hover:text-navy-900">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">menu</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">More</span>
+      </a>
+    </nav>
+
+  </div>
+
+
+
+</body></html>

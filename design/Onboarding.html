@@ -1,0 +1,285 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Onboarding — Unisphere</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="9c49469492f4072f===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'navy-900': '#1B365D',
+        'on-navy-900': '#FFFFFF',
+        'navy-800': '#244370',
+        'blue-700': '#005A9C',
+        'sky-400': '#60C1E5',
+        'on-sky-400': '#172536',
+        'ice-200': '#A0E0EF',
+        'on-ice-200': '#172536',
+        'soft-blue': '#EDF5FA',
+        'on-soft-blue': '#1B365D',
+        'success': '#21865B',
+        'on-success': '#FFFFFF',
+        'success-container': '#E6F4EE',
+        'on-success-container': '#145338',
+        'warning': '#B7791F',
+        'on-warning': '#14202F',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'danger': '#C44747',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FDECEC',
+        'on-danger-container': '#8B2626',
+        'light-primary': '#005A9C',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#EDF5FA',
+        'light-on-primary-container': '#1B365D',
+        'light-secondary': '#1B365D',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#D6E3FF',
+        'light-on-secondary-container': '#143057',
+        'light-tertiary': '#006781',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#DFF4FF',
+        'light-on-tertiary-container': '#003545',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#172536',
+        'light-surface-container-low': '#F5F8FB',
+        'light-surface-container': '#EDF5FA',
+        'light-surface-container-high': '#E3EAF0',
+        'light-on-surface-variant': '#526477',
+        'light-muted': '#5E6F82',
+        'light-outline': '#778797',
+        'light-outline-variant': '#E3EAF0',
+        'light-error': '#C44747',
+        'light-on-error': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.3px', fontWeight: '600' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-surface-container-low text-light-on-surface font-body antialiased">
+
+  <div class="min-h-screen flex flex-col">
+
+    <!-- Top Header -->
+    <header class="bg-light-surface border-b border-light-outline-variant px-gutter-md lg:px-gutter-xl py-4 flex items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <svg class="w-8 h-8 shrink-0" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#1B365D"></rect>
+          <circle cx="16" cy="16" r="7.5" stroke="#60C1E5" stroke-width="2"></circle>
+          <ellipse cx="16" cy="16" rx="11" ry="4.5" transform="rotate(-25 16 16)" stroke="#FFFFFF" stroke-width="1.75"></ellipse>
+        </svg>
+        <span data-design-text-token="title-lg" class="font-title text-title-lg text-navy-900">unisphere</span>
+      </div>
+      <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Account setup • Step 2 of 4</span>
+    </header>
+
+    <!-- Main Step-Based Wizard -->
+    <main class="flex-1 p-gutter-md lg:p-gutter-xl max-w-3xl w-full mx-auto flex flex-col gap-gutter-lg justify-center">
+
+      <!-- 4-Step Progress Indicator -->
+      <nav aria-label="Onboarding progress" class="bg-light-surface border border-light-outline-variant rounded-md p-gutter-md shadow-sm">
+        <ol class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-md">
+          <li class="flex items-center gap-gutter-sm">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-success text-on-success shrink-0">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">check</span>
+            </span>
+            <div class="flex flex-col">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Step 1</span>
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-navy-900">Institution</span>
+            </div>
+          </li>
+
+          <li class="flex items-center gap-gutter-sm" aria-current="step">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-light-primary text-light-on-primary font-label text-label-md shrink-0">
+              <span data-design-text-token="label-md">2</span>
+            </span>
+            <div class="flex flex-col">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-primary">Step 2</span>
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-navy-900">Academics</span>
+            </div>
+          </li>
+
+          <li class="flex items-center gap-gutter-sm">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-light-surface-container-high text-light-on-surface-variant font-label text-label-md shrink-0">
+              <span data-design-text-token="label-md">3</span>
+            </span>
+            <div class="flex flex-col">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Step 3</span>
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface-variant">Profile</span>
+            </div>
+          </li>
+
+          <li class="flex items-center gap-gutter-sm">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-light-surface-container-high text-light-on-surface-variant font-label text-label-md shrink-0">
+              <span data-design-text-token="label-md">4</span>
+            </span>
+            <div class="flex flex-col">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Step 4</span>
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface-variant">Verification</span>
+            </div>
+          </li>
+        </ol>
+      </nav>
+
+      <!-- Step 2 Form Card: Academic Details -->
+      <article class="bg-light-surface border border-light-outline-variant rounded-lg p-gutter-xl shadow-sm flex flex-col gap-gutter-lg">
+        <header class="flex flex-col gap-gutter-xs">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-navy-900">Your academic details</h1>
+            <span data-design-text-token="label-md" class="px-2.5 py-1 rounded-full bg-soft-blue text-on-soft-blue font-label text-label-md">Selected: BCET</span>
+          </div>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+            We use your department and semester to surface relevant timetables, previous-year papers, and classmates.
+          </p>
+        </header>
+
+        <form class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+          <label class="flex flex-col gap-gutter-xs sm:col-span-2">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-navy-900">Department</span>
+            <select class="w-full px-gutter-md py-2.5 rounded bg-light-surface border border-light-outline-variant text-body-md text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-soft-blue focus:outline-none">
+              <option selected>Computer Science &amp; Engineering (CSE)</option>
+              <option>Information Technology (IT)</option>
+              <option>Electronics &amp; Communication (ECE)</option>
+              <option>Electrical Engineering (EE)</option>
+              <option>Mechanical Engineering (ME)</option>
+            </select>
+          </label>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-navy-900">Program</span>
+            <select class="w-full px-gutter-md py-2.5 rounded bg-light-surface border border-light-outline-variant text-body-md text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-soft-blue focus:outline-none">
+              <option selected>B.Tech</option>
+              <option>M.Tech</option>
+              <option>MCA</option>
+              <option>MBA</option>
+            </select>
+          </label>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-navy-900">Admission year</span>
+            <select class="w-full px-gutter-md py-2.5 rounded bg-light-surface border border-light-outline-variant text-body-md text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-soft-blue focus:outline-none">
+              <option selected>2024</option>
+              <option>2025</option>
+              <option>2023</option>
+              <option>2022</option>
+            </select>
+          </label>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-navy-900">Current year</span>
+            <select class="w-full px-gutter-md py-2.5 rounded bg-light-surface border border-light-outline-variant text-body-md text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-soft-blue focus:outline-none">
+              <option selected>3rd Year</option>
+              <option>1st Year</option>
+              <option>2nd Year</option>
+              <option>4th Year</option>
+            </select>
+          </label>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-navy-900">Current semester</span>
+            <select class="w-full px-gutter-md py-2.5 rounded bg-light-surface border border-light-outline-variant text-body-md text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-soft-blue focus:outline-none">
+              <option selected>Semester 5</option>
+              <option>Semester 1</option>
+              <option>Semester 3</option>
+              <option>Semester 7</option>
+            </select>
+          </label>
+        </form>
+
+        <!-- Verification Preview Banner -->
+        <div class="p-gutter-md rounded bg-light-surface-container-low border border-light-outline-variant flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-title-lg text-light-primary" aria-hidden="true">badge</span>
+            <div class="flex flex-col">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-navy-900">Next: Profile &amp; Campus Verification</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">You can upload your college ID card in Step 4 to unlock full directory messaging.</span>
+            </div>
+          </div>
+          <span data-design-text-token="label-md" class="px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-md shrink-0">Pending</span>
+        </div>
+
+        <footer class="pt-gutter-md border-t border-light-outline-variant flex items-center justify-between gap-gutter-md">
+          <button type="button" class="inline-flex items-center gap-1.5 px-gutter-md py-2.5 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-lg hover:bg-soft-blue transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_back</span>
+            <span data-design-text-token="label-lg">Back</span>
+          </button>
+
+          <button type="button" class="inline-flex items-center gap-1.5 px-gutter-md py-2.5 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-navy-900 transition-colors duration-state-change">
+            <span data-design-text-token="label-lg">Continue to Profile</span>
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_forward</span>
+          </button>
+        </footer>
+      </article>
+
+    </main>
+
+  </div>
+
+
+
+</body></html>

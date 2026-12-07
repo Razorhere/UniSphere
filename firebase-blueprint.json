@@ -1,0 +1,464 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public campus directory profile (no email or private PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visibility": { "type": "string", "enum": ["campus"] },
+        "institutionId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "initials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "departmentCode": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "program": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "admissionYear": { "type": "string", "minLength": 2, "maxLength": 12 },
+        "currentYear": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "semester": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "role": { "type": "string", "enum": ["Student", "Faculty", "Alumni"] },
+        "subtitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "verified": { "type": "boolean" },
+        "bio": { "type": "string", "maxLength": 600 },
+        "skills": { "type": "array", "description": "Up to 15 skill tags." },
+        "clubs": { "type": "array", "description": "Up to 15 club labels." },
+        "projects": { "type": "array", "description": "Up to 10 project summaries." },
+        "onboarded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "visibility", "institutionId", "name", "initials", "department", "departmentCode", "program", "admissionYear", "currentYear", "semester", "role", "subtitle", "verified", "bio", "skills", "clubs", "projects", "onboarded", "createdAt", "updatedAt"]
+    },
+    "PrivateAccount": {
+      "title": "PrivateAccount",
+      "description": "Owner-only PII and workspace settings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "institutionId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "themeMode": { "type": "string", "enum": ["light", "dark", "system"] },
+        "autoDarkAfter8pm": { "type": "boolean" },
+        "showProfileInDirectory": { "type": "boolean" },
+        "allowDirectMessages": { "type": "boolean" },
+        "emailNotifications": { "type": "boolean" },
+        "savedOpportunityIds": { "type": "array", "description": "Up to 50 saved opportunity IDs." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "institutionId", "themeMode", "autoDarkAfter8pm", "showProfileInDirectory", "allowDirectMessages", "emailNotifications", "savedOpportunityIds", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator role registry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "SystemBootstrap": {
+      "title": "SystemBootstrap",
+      "description": "One-time 1-example seed sentinel.",
+      "type": "object",
+      "properties": {
+        "seeded": { "type": "boolean" },
+        "seededBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seeded", "seededBy", "createdAt", "updatedAt"]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "Student verification queue record.",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "program": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "submittedLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentUid", "studentName", "program", "submittedLabel", "status", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Academic course catalog entry.",
+      "type": "object",
+      "properties": {
+        "visibility": { "type": "string", "enum": ["campus"] },
+        "code": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "instructor": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "credits": { "type": "integer" },
+        "semester": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "actionLabel": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetRoute": { "type": "string", "enum": ["resources", "task", "calendar"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["visibility", "code", "name", "instructor", "credits", "semester", "actionLabel", "targetRoute", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TimetableSlot": {
+      "title": "TimetableSlot",
+      "description": "Class schedule entry for the daily timetable.",
+      "type": "object",
+      "properties": {
+        "visibility": { "type": "string", "enum": ["campus"] },
+        "time": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "meta": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["In progress", "Up next", "Lab"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["visibility", "time", "code", "title", "meta", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Assignment": {
+      "title": "Assignment",
+      "description": "Course assignment posted by campus faculty or admin.",
+      "type": "object",
+      "properties": {
+        "visibility": { "type": "string", "enum": ["campus"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "course": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "dueLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "urgency": { "type": "string", "enum": ["warning", "info"] },
+        "icon": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "hasTaskProgress": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["visibility", "title", "course", "dueLabel", "urgency", "icon", "hasTaskProgress", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Campus-wide notice published by an Admin.",
+      "type": "object",
+      "properties": {
+        "visibility": { "type": "string", "enum": ["campus"] },
+        "category": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "variant": { "type": "string", "enum": ["soft-blue", "tertiary"] },
+        "timeLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["visibility", "category", "variant", "timeLabel", "title", "body", "authorUid", "authorName", "createdAt", "updatedAt"]
+    },
+    "ChecklistTask": {
+      "title": "ChecklistTask",
+      "description": "Personal student checklist task.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "done": { "type": "boolean" },
+        "badge": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "badgeVariant": { "type": "string", "enum": ["success", "warning", "info"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "label", "done", "badge", "badgeVariant", "createdAt", "updatedAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "Campus-wide or personal student calendar event.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scope": { "type": "string", "enum": ["campus", "personal"] },
+        "dayKey": { "type": "string", "enum": ["mon7", "tue8", "wed9", "thu10", "fri11"] },
+        "dayNumber": { "type": "integer" },
+        "category": { "type": "string", "enum": ["Classes", "Clubs", "Deadlines"] },
+        "time": { "type": "string", "minLength": 2, "maxLength": 30 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "scope", "dayKey", "dayNumber", "category", "time", "title", "location", "createdAt", "updatedAt"]
+    },
+    "Resource": {
+      "title": "Resource",
+      "description": "Academic resource or practice test with moderation lifecycle.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "meta": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "year": { "type": "string", "enum": ["1st Year", "2nd Year", "3rd Year", "4th Year"] },
+        "type": { "type": "string", "enum": ["Practice Tests", "PYQs", "Lab Manuals", "Notes", "Project References"] },
+        "badgeType": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "approved", "published", "rejected"] },
+        "statusLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "statusVariant": { "type": "string", "enum": ["navy", "success", "warning"] },
+        "icon": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "courseCode": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "summary": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "uploaderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploaderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "meta", "year", "type", "badgeType", "status", "statusLabel", "statusVariant", "icon", "courseCode", "summary", "uploaderUid", "uploaderName", "createdAt", "updatedAt"]
+    },
+    "Club": {
+      "title": "Club",
+      "description": "Campus club created by Admin with delegated Student Manager.",
+      "type": "object",
+      "properties": {
+        "visibility": { "type": "string", "enum": ["campus"] },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "icon": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "meta": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "memberCount": { "type": "integer" },
+        "groupCount": { "type": "integer" },
+        "leadManager": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["visibility", "name", "icon", "category", "meta", "description", "memberCount", "groupCount", "leadManager", "managerUid", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ClubMember": {
+      "title": "ClubMember",
+      "description": "Student membership document inside a club.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clubId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["member", "manager"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "clubId", "name", "role", "joinedAt"]
+    },
+    "ClubSubGroup": {
+      "title": "ClubSubGroup",
+      "description": "Discussion sub-group inside a club managed by Student Manager or Admin.",
+      "type": "object",
+      "properties": {
+        "clubId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "initials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "preview": { "type": "string", "maxLength": 160 },
+        "memberCount": { "type": "integer" },
+        "membersSummary": { "type": "string", "maxLength": 160 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clubId", "initials", "name", "preview", "memberCount", "membersSummary", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ClubMessage": {
+      "title": "ClubMessage",
+      "description": "Message posted in a club sub-group.",
+      "type": "object",
+      "properties": {
+        "clubId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderMeta": { "type": "string", "maxLength": 100 },
+        "senderAvatar": { "type": "string", "maxLength": 500 },
+        "timeLabel": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "attachmentName": { "type": "string", "maxLength": 120 },
+        "attachmentMeta": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clubId", "groupId", "senderUid", "senderName", "senderMeta", "senderAvatar", "timeLabel", "text", "attachmentName", "attachmentMeta", "createdAt"]
+    },
+    "Connection": {
+      "title": "Connection",
+      "description": "Peer-to-peer connection status between two campus members.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantUids": { "type": "array", "description": "Exactly 2 participant UIDs." },
+        "status": { "type": "string", "enum": ["pending", "connected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "participantUids", "status", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct or group chat thread restricted to participants.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "initials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "subtitle": { "type": "string", "maxLength": 120 },
+        "lastMessage": { "type": "string", "maxLength": 200 },
+        "lastTime": { "type": "string", "maxLength": 30 },
+        "isGroup": { "type": "boolean" },
+        "participantUids": { "type": "array", "description": "1 to 20 participant UIDs." },
+        "memberSummaries": { "type": "array", "description": "1 to 20 member summary objects." },
+        "sharedFiles": { "type": "array", "description": "Up to 20 shared file references." },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "initials", "avatarUrl", "subtitle", "lastMessage", "lastTime", "isGroup", "participantUids", "memberSummaries", "sharedFiles", "createdBy", "createdAt", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Message inside a participant-only conversation.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderAvatar": { "type": "string", "maxLength": 500 },
+        "timeLabel": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "senderUid", "senderName", "senderAvatar", "timeLabel", "text", "createdAt"]
+    },
+    "Opportunity": {
+      "title": "Opportunity",
+      "description": "Campus internship, hackathon, workshop, or project listing.",
+      "type": "object",
+      "properties": {
+        "visibility": { "type": "string", "enum": ["campus"] },
+        "category": { "type": "string", "enum": ["Internship", "Hackathon", "Workshop", "Project"] },
+        "closesLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "organizer": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "requirements": { "type": "array", "description": "Up to 10 requirement strings." },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["visibility", "category", "closesLabel", "title", "description", "organizer", "location", "requirements", "authorUid", "authorName", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Per-user campus notification item.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "icon": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "iconVariant": { "type": "string", "enum": ["primary", "success"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "meta": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "unread": { "type": "boolean" },
+        "targetRoute": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "icon", "iconVariant", "title", "meta", "unread", "targetRoute", "memberId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public campus directory profiles (zero PII)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateAccount" },
+      "description": "Owner-isolated private account email, preferences, and bookmarks."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/ChecklistTask" },
+      "description": "Owner-only personal academic checklist items."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Owner-scoped campus notifications."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator role registry."
+    },
+    "/system/{docId}": {
+      "schema": { "$ref": "#/entities/SystemBootstrap" },
+      "description": "One-time bootstrap seed sentinel."
+    },
+    "/verifications/{verificationId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Student verification queue."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Academic courses."
+    },
+    "/timetableSlots/{slotId}": {
+      "schema": { "$ref": "#/entities/TimetableSlot" },
+      "description": "Daily timetable slots."
+    },
+    "/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/Assignment" },
+      "description": "Course assignments."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Campus announcements."
+    },
+    "/calendarEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "Campus and personal calendar events."
+    },
+    "/resources/{resourceId}": {
+      "schema": { "$ref": "#/entities/Resource" },
+      "description": "Resource Library and moderation queue."
+    },
+    "/clubs/{clubId}": {
+      "schema": { "$ref": "#/entities/Club" },
+      "description": "Campus clubs and delegated Student Managers."
+    },
+    "/clubs/{clubId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/ClubMember" },
+      "description": "Club memberships."
+    },
+    "/clubs/{clubId}/subgroups/{groupId}": {
+      "schema": { "$ref": "#/entities/ClubSubGroup" },
+      "description": "Club discussion sub-groups."
+    },
+    "/clubs/{clubId}/subgroups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ClubMessage" },
+      "description": "Messages inside club sub-groups."
+    },
+    "/connections/{connectionId}": {
+      "schema": { "$ref": "#/entities/Connection" },
+      "description": "Campus network connections between students."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Participant-only direct and group chat threads."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Direct messages within a conversation."
+    },
+    "/opportunities/{opportunityId}": {
+      "schema": { "$ref": "#/entities/Opportunity" },
+      "description": "Campus opportunities board."
+    }
+  }
+}

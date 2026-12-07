@@ -1,0 +1,2043 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import { db } from './firebase';
+import { handleFirestoreError, OperationType } from './firestoreError';
+import {
+  AVATARS,
+  AnnouncementItem,
+  AssignmentItem,
+  CalendarEvent,
+  ChecklistTask,
+  ClubItem,
+  ClubMessage,
+  ClubSubGroup,
+  ConversationItem,
+  DirectMessage,
+  NotificationItem,
+  OpportunityItem,
+  PageRoute,
+  ResourceItem,
+  SubjectItem,
+  ThemeMode,
+  TimetableSlot,
+  UserProfile,
+} from '../data/campusData';
+
+export interface PrivateAccountSettings {
+  uid: string;
+  email: string;
+  institutionId: string;
+  themeMode: ThemeMode;
+  autoDarkAfter8pm: boolean;
+  showProfileInDirectory: boolean;
+  allowDirectMessages: boolean;
+  emailNotifications: boolean;
+  savedOpportunityIds: string[];
+}
+
+export interface VerificationRecord {
+  id: string;
+  studentUid: string;
+  studentName: string;
+  program: string;
+  submittedLabel: string;
+  status: 'pending' | 'approved' | 'rejected';
+}
+
+export interface ConnectionRecord {
+  id: string;
+  fromUid: string;
+  toUid: string;
+  participantUids: string[];
+  status: 'pending' | 'connected';
+}
+
+export interface AdminEntry {
+  uid: string;
+  email: string;
+  grantedBy: string;
+}
+
+export function makeSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function clampStr(value: string | undefined | null, maxLen: number, fallback = ''): string {
+  const cleaned = (value ?? fallback).trim();
+  return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
+}
+
+function makeInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'US';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function toMillis(val: unknown): number {
+  if (val instanceof Timestamp) return val.toMillis();
+  if (val && typeof val === 'object' && 'seconds' in val) {
+    return Number((val as { seconds: number }).seconds) * 1000;
+  }
+  return 0;
+}
+
+// ---- First-Sign-In User Account & Profile Bootstrap ----
+
+export async function ensureUserWorkspaceDocs(
+  user: User,
+  isAdmin: boolean
+): Promise<{
+  profile: UserProfile;
+  privateAccount: PrivateAccountSettings;
+  isFirstTime: boolean;
+}> {
+  const uid = user.uid;
+  const displayName = clampStr(user.displayName || user.email?.split('@')[0] || 'Campus Member', 80);
+  const initials = makeInitials(displayName);
+  const avatarUrl = clampStr(user.photoURL || '', 500);
+  const email = clampStr(user.email || `${uid}@campus.edu`, 160);
+
+  const profileRef = doc(db, 'profiles', uid);
+  const privateRef = doc(db, 'users', uid, 'private', 'account');
+
+  let profileSnap;
+  let privateSnap;
+  try {
+    [profileSnap, privateSnap] = await Promise.all([getDoc(profileRef), getDoc(privateRef)]);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `profiles/${uid}`);
+  }
+
+  let isFirstTime = false;
+  let profileData: UserProfile;
+  let privateData: PrivateAccountSettings;
+
+  if (!profileSnap.exists()) {
+    isFirstTime = true;
+    const newProfilePayload = {
+      uid,
+      visibility: 'campus' as const,
+      institutionId: 'bcet',
+      name: displayName,
+      initials,
+      avatarUrl,
+      department: 'Computer Science & Engineering (CSE)',
+      departmentCode: 'CSE',
+      program: 'B.Tech',
+      admissionYear: '2024',
+      currentYear: '3rd Year',
+      semester: 'Semester 5',
+      role: 'Student' as const,
+      subtitle: 'B.Tech Computer Science & Engineering • 3rd Year (Sem 5) • BCET',
+      verified: isAdmin,
+      bio: 'Campus member on Unisphere. Edit your bio, skills, and projects from My Profile.',
+      skills: ['TypeScript'],
+      clubs: [],
+      projects: [],
+      onboarded: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(profileRef, newProfilePayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `profiles/${uid}`);
+    }
+    profileData = {
+      id: uid,
+      name: newProfilePayload.name,
+      initials: newProfilePayload.initials,
+      avatarUrl: newProfilePayload.avatarUrl || undefined,
+      department: newProfilePayload.department,
+      departmentCode: newProfilePayload.departmentCode,
+      program: newProfilePayload.program,
+      admissionYear: newProfilePayload.admissionYear,
+      currentYear: newProfilePayload.currentYear,
+      semester: newProfilePayload.semester,
+      role: newProfilePayload.role,
+      subtitle: newProfilePayload.subtitle,
+      verified: newProfilePayload.verified,
+      bio: newProfilePayload.bio,
+      skills: newProfilePayload.skills,
+      clubs: newProfilePayload.clubs,
+      mutualConnections: 0,
+      totalConnections: 0,
+      connectionStatus: 'connected',
+      projects: newProfilePayload.projects,
+      onboarded: false,
+      institutionId: 'bcet',
+    };
+  } else {
+    profileData = mapProfileDoc(profileSnap.id, profileSnap.data());
+  }
+
+  if (!privateSnap.exists()) {
+    const newPrivatePayload = {
+      uid,
+      email,
+      institutionId: profileData.institutionId || 'bcet',
+      themeMode: 'light' as ThemeMode,
+      autoDarkAfter8pm: true,
+      showProfileInDirectory: true,
+      allowDirectMessages: true,
+      emailNotifications: true,
+      savedOpportunityIds: [] as string[],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const starterTaskRef = doc(db, 'users', uid, 'tasks', 'starter_task_1');
+    const starterNotifRef = doc(db, 'users', uid, 'notifications', 'starter_notif_1');
+    try {
+      const batch = writeBatch(db);
+      batch.set(privateRef, newPrivatePayload);
+      batch.set(starterTaskRef, {
+        ownerUid: uid,
+        label: 'Review CS-501 DBMS Unit 3 notes',
+        done: false,
+        badge: 'Starter task',
+        badgeVariant: 'info',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(starterNotifRef, {
+        recipientUid: uid,
+        icon: 'verified',
+        iconVariant: 'success',
+        title: 'Welcome to your live Unisphere campus workspace',
+        meta: 'Workspace ready • Just now',
+        unread: true,
+        targetRoute: 'dashboard',
+        memberId: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `users/${uid}/private/account`);
+    }
+    privateData = {
+      uid,
+      email,
+      institutionId: newPrivatePayload.institutionId,
+      themeMode: newPrivatePayload.themeMode,
+      autoDarkAfter8pm: newPrivatePayload.autoDarkAfter8pm,
+      showProfileInDirectory: newPrivatePayload.showProfileInDirectory,
+      allowDirectMessages: newPrivatePayload.allowDirectMessages,
+      emailNotifications: newPrivatePayload.emailNotifications,
+      savedOpportunityIds: [],
+    };
+  } else {
+    const d = privateSnap.data();
+    privateData = {
+      uid: String(d.uid || uid),
+      email: String(d.email || email),
+      institutionId: String(d.institutionId || 'bcet'),
+      themeMode: (d.themeMode as ThemeMode) || 'light',
+      autoDarkAfter8pm: Boolean(d.autoDarkAfter8pm ?? true),
+      showProfileInDirectory: Boolean(d.showProfileInDirectory ?? true),
+      allowDirectMessages: Boolean(d.allowDirectMessages ?? true),
+      emailNotifications: Boolean(d.emailNotifications ?? true),
+      savedOpportunityIds: Array.isArray(d.savedOpportunityIds) ? d.savedOpportunityIds.map(String) : [],
+    };
+  }
+
+  return { profile: profileData, privateAccount: privateData, isFirstTime };
+}
+
+// ---- Guarded One-Time 1-Example-Per-Space Campus Seed (Admin Only) ----
+
+export async function seedOneExampleCampusData(adminUser: User): Promise<boolean> {
+  const bootstrapRef = doc(db, 'system', 'bootstrap');
+  try {
+    const snap = await getDoc(bootstrapRef);
+    if (snap.exists() && snap.data().seeded === true) {
+      return false;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'system/bootstrap');
+  }
+
+  const uid = adminUser.uid;
+  const adminName = clampStr(adminUser.displayName || 'Campus Admin', 80);
+  const adminAvatar = clampStr(adminUser.photoURL || '', 500);
+
+  try {
+    // Batch 1: Top-level parent documents (must commit before child subcollections whose rules check exists(parent))
+    const parentsBatch = writeBatch(db);
+
+    // 1. One example peer profile
+    parentsBatch.set(doc(db, 'profiles', 'example_priya_sen'), {
+      uid: 'example_priya_sen',
+      visibility: 'campus',
+      institutionId: 'bcet',
+      name: 'Priya Sen',
+      initials: 'PS',
+      avatarUrl: AVATARS.priya,
+      department: 'Computer Science & Engineering (CSE)',
+      departmentCode: 'CSE',
+      program: 'B.Tech',
+      admissionYear: '2024',
+      currentYear: '3rd Year',
+      semester: 'Semester 5',
+      role: 'Student',
+      subtitle: 'B.Tech Computer Science & Engineering • 3rd Year (Sem 5) • BCET',
+      verified: true,
+      bio: 'Third-year CSE student exploring distributed systems, database internals, and open-source TypeScript tooling.',
+      skills: ['TypeScript', 'PostgreSQL', 'Operating Systems'],
+      clubs: ['BCET Coding Club'],
+      projects: [
+        {
+          title: 'CPU Scheduling Simulator (Round Robin)',
+          tag: 'CS-503',
+          description: 'Interactive process queue visualizer with Gantt chart export.',
+        },
+      ],
+      onboarded: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 2. One example subject
+    parentsBatch.set(doc(db, 'subjects', 'example_cs501'), {
+      visibility: 'campus',
+      code: 'CS-501',
+      name: 'Database Management Systems',
+      instructor: 'Prof. S. Mukherjee',
+      credits: 4,
+      semester: 'Semester 5 (Current)',
+      actionLabel: 'View notes & PYQs →',
+      targetRoute: 'resources',
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 3. One example timetable slot
+    parentsBatch.set(doc(db, 'timetableSlots', 'example_tt1'), {
+      visibility: 'campus',
+      time: '09:30 – 10:30',
+      code: 'CS-501',
+      title: 'CS-501 • Database Management Systems',
+      meta: 'Prof. S. Mukherjee • Room B-204',
+      status: 'In progress',
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 4. One example assignment
+    parentsBatch.set(doc(db, 'assignments', 'example_asg1'), {
+      visibility: 'campus',
+      title: 'CPU Scheduling Simulator (Round Robin)',
+      course: 'CS-503 Operating Systems • Group Submission',
+      dueLabel: 'Dec 11',
+      urgency: 'info',
+      icon: 'code',
+      hasTaskProgress: true,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 5. One example announcement
+    parentsBatch.set(doc(db, 'announcements', 'example_ann1'), {
+      visibility: 'campus',
+      category: 'Clubs',
+      variant: 'soft-blue',
+      timeLabel: 'Today',
+      title: 'BCET Robotics & IoT Guild: Winter Hardware Sprint',
+      body: 'Team registrations are open for 2nd and 3rd year students. Orientation takes place Friday at Seminar Hall 1.',
+      authorUid: uid,
+      authorName: adminName,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 6. One example calendar event
+    parentsBatch.set(doc(db, 'calendarEvents', 'example_ev1'), {
+      ownerUid: uid,
+      scope: 'campus',
+      dayKey: 'mon7',
+      dayNumber: 7,
+      category: 'Classes',
+      time: '09:30 AM',
+      title: 'CS-501 DBMS Lecture',
+      location: 'Room B-204',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 7. One example resource
+    parentsBatch.set(doc(db, 'resources', 'example_res1'), {
+      title: 'CS-501 DBMS Previous-Year Question Set (2021–2024)',
+      meta: '3rd Year • CSE • Sem 5 • Published by Campus Admin',
+      year: '3rd Year',
+      type: 'PYQs',
+      badgeType: 'PYQ',
+      status: 'approved',
+      statusLabel: 'Approved',
+      statusVariant: 'success',
+      icon: 'picture_as_pdf',
+      courseCode: 'CS-501',
+      summary: 'Compiled university exam question papers with unit-wise index and marking scheme highlights.',
+      uploaderUid: uid,
+      uploaderName: adminName,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 8. One example club (parent doc)
+    parentsBatch.set(doc(db, 'clubs', 'example_coding_club'), {
+      visibility: 'campus',
+      name: 'BCET Coding Club',
+      icon: 'terminal',
+      category: 'Technical Society',
+      meta: '1 member • 1 group',
+      description: 'Official coding community for DSA prep, open-source sprints, and campus hackathons.',
+      memberCount: 1,
+      groupCount: 1,
+      leadManager: adminName,
+      managerUid: uid,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 9. One example opportunity
+    parentsBatch.set(doc(db, 'opportunities', 'example_opp1'), {
+      visibility: 'campus',
+      category: 'Hackathon',
+      closesLabel: 'Closes Dec 18',
+      title: 'Eastern India Campus Buildathon 2026',
+      description: '36-hour team challenge focused on civic tech, campus utilities, and developer tools.',
+      organizer: 'BCET Coding Club & Regional Tech Collective',
+      location: 'Durgapur • Hybrid',
+      requirements: ['Team of 2–4 students', 'Working prototype demo'],
+      authorUid: uid,
+      authorName: adminName,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 10. One example verification request
+    parentsBatch.set(doc(db, 'verifications', 'example_ver1'), {
+      studentUid: 'example_soham_dey',
+      studentName: 'Soham Dey',
+      program: 'B.Tech CSE (Sem 5)',
+      submittedLabel: 'College ID uploaded • Pending verification',
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 11. One example direct conversation (parent doc)
+    parentsBatch.set(doc(db, 'conversations', 'example_conv1'), {
+      name: 'Priya Sen',
+      initials: 'PS',
+      avatarUrl: AVATARS.priya,
+      subtitle: 'B.Tech CSE • 3rd Year (Sem 5)',
+      lastMessage: 'All 14 unit tests for the Round Robin scheduler passed!',
+      lastTime: '11:08 AM',
+      isGroup: false,
+      participantUids: [uid, 'example_priya_sen'],
+      memberSummaries: [
+        { name: adminName, initials: makeInitials(adminName), avatarUrl: adminAvatar },
+        { name: 'Priya Sen', initials: 'PS', avatarUrl: AVATARS.priya },
+      ],
+      sharedFiles: [{ name: 'gantt_report_v2.pdf', targetRoute: 'task' }],
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await parentsBatch.commit();
+
+    // Batch 2: Child subcollections whose security rules verify exists(parent)
+    const childrenBatch = writeBatch(db);
+
+    childrenBatch.set(doc(db, 'clubs', 'example_coding_club', 'members', uid), {
+      uid,
+      clubId: 'example_coding_club',
+      name: adminName,
+      role: 'manager',
+      joinedAt: serverTimestamp(),
+    });
+
+    childrenBatch.set(doc(db, 'clubs', 'example_coding_club', 'subgroups', 'example_dsa_prep'), {
+      clubId: 'example_coding_club',
+      initials: 'DS',
+      name: 'DSA & Interview Prep',
+      preview: 'Welcome to DSA & Interview Prep!',
+      memberCount: 1,
+      membersSummary: `1 member • ${adminName}`,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await childrenBatch.commit();
+
+    // Batch 3: Grandchild messages + bootstrap sentinel (marks seeding complete only after all docs commit)
+    const leafBatch = writeBatch(db);
+
+    leafBatch.set(
+      doc(db, 'clubs', 'example_coding_club', 'subgroups', 'example_dsa_prep', 'messages', 'example_cm1'),
+      {
+        clubId: 'example_coding_club',
+        groupId: 'example_dsa_prep',
+        senderUid: uid,
+        senderName: adminName,
+        senderMeta: `${adminName} • Student Manager`,
+        senderAvatar: adminAvatar,
+        timeLabel: '10:00 AM',
+        text: 'Welcome to the BCET Coding Club DSA & Interview Prep channel. Share weekly practice sets and mock interview slots here.',
+        attachmentName: '',
+        attachmentMeta: '',
+        createdAt: serverTimestamp(),
+      }
+    );
+
+    leafBatch.set(doc(db, 'conversations', 'example_conv1', 'messages', 'example_dm1'), {
+      conversationId: 'example_conv1',
+      senderUid: uid,
+      senderName: adminName,
+      senderAvatar: adminAvatar,
+      timeLabel: '11:08 AM',
+      text: 'All 14 unit tests for the Round Robin scheduler passed! Ready to review the lab report.',
+      createdAt: serverTimestamp(),
+    });
+
+    // Sentinel doc (guarantees one-time execution)
+    leafBatch.set(bootstrapRef, {
+      seeded: true,
+      seededBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await leafBatch.commit();
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'system/bootstrap');
+  }
+}
+
+// ---- Document Mappers ----
+
+export function mapProfileDoc(id: string, d: Record<string, unknown>): UserProfile {
+  return {
+    id,
+    name: String(d.name || 'Campus Member'),
+    initials: String(d.initials || 'CM'),
+    avatarUrl: d.avatarUrl ? String(d.avatarUrl) : undefined,
+    department: String(d.department || 'Computer Science & Engineering (CSE)'),
+    departmentCode: String(d.departmentCode || 'CSE'),
+    program: String(d.program || 'B.Tech'),
+    admissionYear: String(d.admissionYear || '2024'),
+    currentYear: String(d.currentYear || '3rd Year'),
+    semester: String(d.semester || 'Semester 5'),
+    role: (d.role as UserProfile['role']) || 'Student',
+    subtitle: String(d.subtitle || 'B.Tech • BCET'),
+    verified: Boolean(d.verified),
+    bio: String(d.bio || ''),
+    skills: Array.isArray(d.skills) ? d.skills.map(String) : [],
+    clubs: Array.isArray(d.clubs) ? d.clubs.map(String) : [],
+    mutualConnections: 0,
+    totalConnections: 0,
+    connectionStatus: 'connect',
+    projects: Array.isArray(d.projects)
+      ? (d.projects as Array<{ title: string; tag: string; description: string }>)
+      : [],
+    onboarded: Boolean(d.onboarded),
+    institutionId: String(d.institutionId || 'bcet'),
+  };
+}
+
+// ---- Live Subscriptions & Scoped Queries ----
+
+export function subscribeCampusProfiles(onData: (profiles: UserProfile[]) => void) {
+  const q = query(collection(db, 'profiles'), where('visibility', '==', 'campus'), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((docSnap) => mapProfileDoc(docSnap.id, docSnap.data()));
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'profiles')
+  );
+}
+
+export function subscribeSubjects(onData: (items: SubjectItem[]) => void) {
+  const q = query(collection(db, 'subjects'), where('visibility', '==', 'campus'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            code: String(d.code || ''),
+            name: String(d.name || ''),
+            instructor: String(d.instructor || ''),
+            credits: Number(d.credits || 3),
+            semester: String(d.semester || 'Semester 5 (Current)'),
+            actionLabel: String(d.actionLabel || 'View notes & PYQs →'),
+            targetRoute: (d.targetRoute as PageRoute) || 'resources',
+            _ts: toMillis(d.createdAt),
+          };
+        })
+        .sort((a, b) => a._ts - b._ts)
+        .map(({ _ts: _, ...rest }) => rest);
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'subjects')
+  );
+}
+
+export function subscribeTimetableSlots(onData: (items: TimetableSlot[]) => void) {
+  const q = query(collection(db, 'timetableSlots'), where('visibility', '==', 'campus'), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            time: String(d.time || ''),
+            code: String(d.code || ''),
+            title: String(d.title || ''),
+            meta: String(d.meta || ''),
+            status: (d.status as TimetableSlot['status']) || 'Up next',
+            _ts: toMillis(d.createdAt),
+          };
+        })
+        .sort((a, b) => a._ts - b._ts)
+        .map(({ _ts: _, ...rest }) => rest);
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'timetableSlots')
+  );
+}
+
+export function subscribeAssignments(onData: (items: AssignmentItem[]) => void) {
+  const q = query(collection(db, 'assignments'), where('visibility', '==', 'campus'), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            title: String(d.title || ''),
+            course: String(d.course || ''),
+            dueLabel: String(d.dueLabel || ''),
+            urgency: (d.urgency as AssignmentItem['urgency']) || 'info',
+            icon: String(d.icon || 'assignment'),
+            hasTaskProgress: Boolean(d.hasTaskProgress),
+            _ts: toMillis(d.createdAt),
+          };
+        })
+        .sort((a, b) => b._ts - a._ts)
+        .map(({ _ts: _, ...rest }) => rest);
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'assignments')
+  );
+}
+
+export function subscribeAnnouncements(onData: (items: AnnouncementItem[]) => void) {
+  const q = query(collection(db, 'announcements'), where('visibility', '==', 'campus'), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            category: String(d.category || 'Campus'),
+            variant: (d.variant as AnnouncementItem['variant']) || 'soft-blue',
+            time: String(d.timeLabel || 'Today'),
+            title: String(d.title || ''),
+            body: String(d.body || ''),
+            authorUid: String(d.authorUid || ''),
+            _ts: toMillis(d.createdAt),
+          };
+        })
+        .sort((a, b) => b._ts - a._ts)
+        .map(({ _ts: _, ...rest }) => rest);
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'announcements')
+  );
+}
+
+export function subscribeUserTasks(uid: string, onData: (items: ChecklistTask[]) => void) {
+  const q = query(collection(db, 'users', uid, 'tasks'), orderBy('createdAt', 'asc'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            label: String(d.label || ''),
+            done: Boolean(d.done),
+            badge: String(d.badge || 'To do'),
+            badgeVariant: (d.badgeVariant as ChecklistTask['badgeVariant']) || 'info',
+          };
+        })
+      );
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/tasks`)
+  );
+}
+
+export function subscribeUserNotifications(uid: string, onData: (items: NotificationItem[]) => void) {
+  const q = query(
+    collection(db, 'users', uid, 'notifications'),
+    orderBy('createdAt', 'desc'),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            icon: String(d.icon || 'notifications'),
+            iconVariant: (d.iconVariant as NotificationItem['iconVariant']) || 'primary',
+            title: String(d.title || ''),
+            meta: String(d.meta || ''),
+            unread: Boolean(d.unread),
+            targetRoute: (d.targetRoute as PageRoute) || 'dashboard',
+            memberId: d.memberId ? String(d.memberId) : undefined,
+          };
+        })
+      );
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/notifications`)
+  );
+}
+
+export function subscribeCalendarEvents(uid: string, onData: (items: CalendarEvent[]) => void) {
+  let campusList: CalendarEvent[] = [];
+  let personalList: CalendarEvent[] = [];
+
+  const emit = () => {
+    const map = new Map<string, CalendarEvent>();
+    for (const item of [...campusList, ...personalList]) {
+      map.set(item.id, item);
+    }
+    onData(Array.from(map.values()));
+  };
+
+  const mapEv = (docSnap: { id: string; data: () => Record<string, unknown> }): CalendarEvent => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      dayKey: (d.dayKey as CalendarEvent['dayKey']) || 'mon7',
+      dayNumber: Number(d.dayNumber || 7),
+      category: (d.category as CalendarEvent['category']) || 'Classes',
+      time: String(d.time || '09:30 AM'),
+      title: String(d.title || ''),
+      location: d.location ? String(d.location) : undefined,
+      ownerUid: String(d.ownerUid || ''),
+      scope: (d.scope as 'campus' | 'personal') || 'personal',
+    };
+  };
+
+  const unsubCampus = onSnapshot(
+    query(collection(db, 'calendarEvents'), where('scope', '==', 'campus'), limit(50)),
+    (snap) => {
+      campusList = snap.docs.map(mapEv);
+      emit();
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'calendarEvents')
+  );
+
+  const unsubPersonal = onSnapshot(
+    query(collection(db, 'calendarEvents'), where('ownerUid', '==', uid), limit(50)),
+    (snap) => {
+      personalList = snap.docs.map(mapEv);
+      emit();
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'calendarEvents')
+  );
+
+  return () => {
+    unsubCampus();
+    unsubPersonal();
+  };
+}
+
+export function subscribeResources(
+  uid: string,
+  isAdmin: boolean,
+  onData: (items: ResourceItem[]) => void
+) {
+  const mapRes = (docSnap: { id: string; data: () => Record<string, unknown> }): ResourceItem & { _ts: number } => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      title: String(d.title || ''),
+      meta: String(d.meta || ''),
+      year: String(d.year || '3rd Year'),
+      type: (d.type as ResourceItem['type']) || 'Notes',
+      badgeType: String(d.badgeType || 'Notes'),
+      status: (d.status as ResourceItem['status']) || 'approved',
+      statusLabel: String(d.statusLabel || 'Approved'),
+      statusVariant: (d.statusVariant as ResourceItem['statusVariant']) || 'success',
+      icon: String(d.icon || 'description'),
+      courseCode: String(d.courseCode || 'CS-501'),
+      summary: String(d.summary || ''),
+      uploaderUid: String(d.uploaderUid || ''),
+      uploaderName: String(d.uploaderName || ''),
+      _ts: toMillis(d.createdAt),
+    };
+  };
+
+  if (isAdmin) {
+    return onSnapshot(
+      query(collection(db, 'resources'), limit(80)),
+      (snap) => {
+        const list = snap.docs
+          .map(mapRes)
+          .sort((a, b) => b._ts - a._ts)
+          .map(({ _ts: _, ...rest }) => rest);
+        onData(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'resources')
+    );
+  }
+
+  let publicRes: Array<ResourceItem & { _ts: number }> = [];
+  let myRes: Array<ResourceItem & { _ts: number }> = [];
+  const emit = () => {
+    const map = new Map<string, ResourceItem & { _ts: number }>();
+    for (const item of [...publicRes, ...myRes]) {
+      map.set(item.id, item);
+    }
+    onData(
+      Array.from(map.values())
+        .sort((a, b) => b._ts - a._ts)
+        .map(({ _ts: _, ...rest }) => rest)
+    );
+  };
+
+  const unsubPub = onSnapshot(
+    query(collection(db, 'resources'), where('status', 'in', ['approved', 'published']), limit(60)),
+    (snap) => {
+      publicRes = snap.docs.map(mapRes);
+      emit();
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'resources')
+  );
+
+  const unsubMine = onSnapshot(
+    query(collection(db, 'resources'), where('uploaderUid', '==', uid), limit(30)),
+    (snap) => {
+      myRes = snap.docs.map(mapRes);
+      emit();
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'resources')
+  );
+
+  return () => {
+    unsubPub();
+    unsubMine();
+  };
+}
+
+export function subscribeClubs(
+  uid: string,
+  onData: (items: ClubItem[]) => void
+) {
+  const q = query(collection(db, 'clubs'), where('visibility', '==', 'campus'), limit(40));
+  return onSnapshot(
+    q,
+    async (snap) => {
+      const clubsRaw = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            name: String(d.name || ''),
+            icon: String(d.icon || 'groups'),
+            category: String(d.category || 'Technical Society'),
+            meta: String(d.meta || ''),
+            description: String(d.description || ''),
+            memberCount: Number(d.memberCount || 0),
+            groupCount: Number(d.groupCount || 0),
+            leadManager: String(d.leadManager || ''),
+            managerUid: String(d.managerUid || ''),
+            _ts: toMillis(d.createdAt),
+          };
+        })
+        .sort((a, b) => b._ts - a._ts);
+
+      // Check current user's membership doc per club (bounded <= 40, usually 1-5 clubs)
+      const enriched: ClubItem[] = await Promise.all(
+        clubsRaw.map(async ({ _ts: _, ...club }) => {
+          let isJoined = club.managerUid === uid;
+          if (!isJoined) {
+            try {
+              const memberSnap = await getDoc(doc(db, 'clubs', club.id, 'members', uid));
+              isJoined = memberSnap.exists();
+            } catch {
+              isJoined = false;
+            }
+          }
+          return {
+            ...club,
+            status: isJoined ? 'joined' : 'join',
+          };
+        })
+      );
+      onData(enriched);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'clubs')
+  );
+}
+
+export function subscribeClubSubGroups(clubId: string, onData: (items: ClubSubGroup[]) => void) {
+  const q = query(
+    collection(db, 'clubs', clubId, 'subgroups'),
+    orderBy('createdAt', 'asc'),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            initials: String(d.initials || 'CG'),
+            name: String(d.name || ''),
+            preview: String(d.preview || ''),
+            unread: 0,
+            memberCount: Number(d.memberCount || 1),
+            membersSummary: String(d.membersSummary || ''),
+          };
+        })
+      );
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, `clubs/${clubId}/subgroups`)
+  );
+}
+
+export function subscribeClubMessages(
+  clubId: string,
+  groupId: string,
+  currentUid: string,
+  onData: (items: ClubMessage[]) => void
+) {
+  const q = query(
+    collection(db, 'clubs', clubId, 'subgroups', groupId, 'messages'),
+    orderBy('createdAt', 'asc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          const senderUid = String(d.senderUid || '');
+          const attachmentName = String(d.attachmentName || '');
+          const attachmentMeta = String(d.attachmentMeta || '');
+          return {
+            id: docSnap.id,
+            groupId,
+            senderName: String(d.senderName || 'Member'),
+            senderMeta: d.senderMeta ? String(d.senderMeta) : undefined,
+            senderAvatar: d.senderAvatar ? String(d.senderAvatar) : undefined,
+            isMe: senderUid === currentUid,
+            time: String(d.timeLabel || ''),
+            text: String(d.text || ''),
+            attachment: attachmentName ? { name: attachmentName, meta: attachmentMeta } : undefined,
+          };
+        })
+      );
+    },
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `clubs/${clubId}/subgroups/${groupId}/messages`)
+  );
+}
+
+export function subscribeConnections(uid: string, onData: (items: ConnectionRecord[]) => void) {
+  const q = query(
+    collection(db, 'connections'),
+    where('participantUids', 'array-contains', uid),
+    limit(60)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            fromUid: String(d.fromUid || ''),
+            toUid: String(d.toUid || ''),
+            participantUids: Array.isArray(d.participantUids) ? d.participantUids.map(String) : [],
+            status: (d.status as 'pending' | 'connected') || 'pending',
+          };
+        })
+      );
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'connections')
+  );
+}
+
+export function subscribeConversations(uid: string, onData: (items: ConversationItem[]) => void) {
+  const q = query(
+    collection(db, 'conversations'),
+    where('participantUids', 'array-contains', uid),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            name: String(d.name || 'Conversation'),
+            initials: String(d.initials || 'CH'),
+            avatarUrl: d.avatarUrl ? String(d.avatarUrl) : undefined,
+            subtitle: String(d.subtitle || ''),
+            lastMessage: String(d.lastMessage || ''),
+            lastTime: String(d.lastTime || ''),
+            unread: 0,
+            isGroup: Boolean(d.isGroup),
+            members: Array.isArray(d.memberSummaries)
+              ? (d.memberSummaries as ConversationItem['members'])
+              : [],
+            sharedFiles: Array.isArray(d.sharedFiles)
+              ? (d.sharedFiles as ConversationItem['sharedFiles'])
+              : [],
+            participantUids: Array.isArray(d.participantUids) ? d.participantUids.map(String) : [],
+            _ts: toMillis(d.updatedAt),
+          };
+        })
+        .sort((a, b) => b._ts - a._ts)
+        .map(({ _ts: _, ...rest }) => rest);
+      onData(list);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'conversations')
+  );
+}
+
+export function subscribeDirectMessages(
+  conversationId: string,
+  currentUid: string,
+  onData: (items: DirectMessage[]) => void
+) {
+  const q = query(
+    collection(db, 'conversations', conversationId, 'messages'),
+    orderBy('createdAt', 'asc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            conversationId,
+            senderName: String(d.senderName || 'Member'),
+            senderAvatar: d.senderAvatar ? String(d.senderAvatar) : undefined,
+            isMe: String(d.senderUid || '') === currentUid,
+            time: String(d.timeLabel || ''),
+            text: String(d.text || ''),
+          };
+        })
+      );
+    },
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `conversations/${conversationId}/messages`)
+  );
+}
+
+export function subscribeOpportunities(
+  savedIds: string[],
+  onData: (items: OpportunityItem[]) => void
+) {
+  const savedSet = new Set(savedIds);
+  const q = query(collection(db, 'opportunities'), where('visibility', '==', 'campus'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            category: (d.category as OpportunityItem['category']) || 'Hackathon',
+            closesLabel: String(d.closesLabel || 'Rolling'),
+            title: String(d.title || ''),
+            description: String(d.description || ''),
+            saved: savedSet.has(docSnap.id),
+            organizer: String(d.organizer || ''),
+            location: String(d.location || ''),
+            requirements: Array.isArray(d.requirements) ? d.requirements.map(String) : [],
+            authorUid: String(d.authorUid || ''),
+            authorName: String(d.authorName || ''),
+            _ts: toMillis(d.createdAt),
+          };
+        })
+        .sort((a, b) => b._ts - a._ts)
+        .map(({ _ts: _, ...rest }) => rest);
+      onData(list);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'opportunities')
+  );
+}
+
+export function subscribeVerifications(
+  uid: string,
+  isAdmin: boolean,
+  onData: (items: VerificationRecord[]) => void
+) {
+  const q = isAdmin
+    ? query(collection(db, 'verifications'), limit(50))
+    : query(collection(db, 'verifications'), where('studentUid', '==', uid), limit(10));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            studentUid: String(d.studentUid || ''),
+            studentName: String(d.studentName || ''),
+            program: String(d.program || ''),
+            submittedLabel: String(d.submittedLabel || ''),
+            status: (d.status as VerificationRecord['status']) || 'pending',
+            _ts: toMillis(d.createdAt),
+          };
+        })
+        .sort((a, b) => b._ts - a._ts)
+        .map(({ _ts: _, ...rest }) => rest);
+      onData(list);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'verifications')
+  );
+}
+
+// ---- Role-Protected CRUD Mutations ----
+
+export async function updateOwnProfile(
+  uid: string,
+  updates: Partial<{
+    institutionId: string;
+    name: string;
+    department: string;
+    departmentCode: string;
+    program: string;
+    admissionYear: string;
+    currentYear: string;
+    semester: string;
+    role: 'Student' | 'Faculty' | 'Alumni';
+    subtitle: string;
+    bio: string;
+    skills: string[];
+    clubs: string[];
+    projects: Array<{ title: string; tag: string; description: string }>;
+    onboarded: boolean;
+  }>
+) {
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (updates.institutionId !== undefined) payload.institutionId = clampStr(updates.institutionId, 40, 'bcet');
+  if (updates.name !== undefined) {
+    const cleanName = clampStr(updates.name, 80, 'Campus Member');
+    payload.name = cleanName;
+    payload.initials = makeInitials(cleanName);
+  }
+  if (updates.department !== undefined) payload.department = clampStr(updates.department, 100);
+  if (updates.departmentCode !== undefined) payload.departmentCode = clampStr(updates.departmentCode, 16);
+  if (updates.program !== undefined) payload.program = clampStr(updates.program, 40);
+  if (updates.admissionYear !== undefined) payload.admissionYear = clampStr(updates.admissionYear, 12);
+  if (updates.currentYear !== undefined) payload.currentYear = clampStr(updates.currentYear, 30);
+  if (updates.semester !== undefined) payload.semester = clampStr(updates.semester, 40);
+  if (updates.role !== undefined) payload.role = updates.role;
+  if (updates.subtitle !== undefined) payload.subtitle = clampStr(updates.subtitle, 160);
+  if (updates.bio !== undefined) payload.bio = clampStr(updates.bio, 600);
+  if (updates.skills !== undefined) {
+    payload.skills = updates.skills.map((s) => clampStr(s, 60)).filter(Boolean).slice(0, 15);
+  }
+  if (updates.clubs !== undefined) {
+    payload.clubs = updates.clubs.map((c) => clampStr(c, 80)).filter(Boolean).slice(0, 15);
+  }
+  if (updates.projects !== undefined) {
+    payload.projects = updates.projects.slice(0, 10).map((p) => ({
+      title: clampStr(p.title, 100),
+      tag: clampStr(p.tag, 30),
+      description: clampStr(p.description, 300),
+    }));
+  }
+  if (updates.onboarded !== undefined) payload.onboarded = Boolean(updates.onboarded);
+
+  try {
+    await updateDoc(doc(db, 'profiles', uid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `profiles/${uid}`);
+  }
+}
+
+export async function updatePrivateSettings(
+  uid: string,
+  updates: Partial<Omit<PrivateAccountSettings, 'uid'>>
+) {
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (updates.institutionId !== undefined) payload.institutionId = clampStr(updates.institutionId, 40, 'bcet');
+  if (updates.themeMode !== undefined) payload.themeMode = updates.themeMode;
+  if (updates.autoDarkAfter8pm !== undefined) payload.autoDarkAfter8pm = Boolean(updates.autoDarkAfter8pm);
+  if (updates.showProfileInDirectory !== undefined)
+    payload.showProfileInDirectory = Boolean(updates.showProfileInDirectory);
+  if (updates.allowDirectMessages !== undefined)
+    payload.allowDirectMessages = Boolean(updates.allowDirectMessages);
+  if (updates.emailNotifications !== undefined)
+    payload.emailNotifications = Boolean(updates.emailNotifications);
+  if (updates.savedOpportunityIds !== undefined) {
+    payload.savedOpportunityIds = updates.savedOpportunityIds.slice(0, 50);
+  }
+  try {
+    await updateDoc(doc(db, 'users', uid, 'private', 'account'), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/private/account`);
+  }
+}
+
+// Tasks (Student Personal CRUD)
+export async function addUserTask(uid: string, label: string) {
+  const id = makeSafeId('task');
+  try {
+    await setDoc(doc(db, 'users', uid, 'tasks', id), {
+      ownerUid: uid,
+      label: clampStr(label, 160),
+      done: false,
+      badge: 'To do',
+      badgeVariant: 'info',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `users/${uid}/tasks/${id}`);
+  }
+}
+
+export async function updateUserTask(
+  uid: string,
+  taskId: string,
+  updates: Partial<{ label: string; done: boolean; badge: string; badgeVariant: ChecklistTask['badgeVariant'] }>
+) {
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (updates.label !== undefined) payload.label = clampStr(updates.label, 160);
+  if (updates.done !== undefined) payload.done = updates.done;
+  if (updates.badge !== undefined) payload.badge = clampStr(updates.badge, 30);
+  if (updates.badgeVariant !== undefined) payload.badgeVariant = updates.badgeVariant;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'tasks', taskId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/tasks/${taskId}`);
+  }
+}
+
+export async function deleteUserTask(uid: string, taskId: string) {
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'tasks', taskId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${uid}/tasks/${taskId}`);
+  }
+}
+
+// Subjects / Timetable / Assignments / Announcements (Admin CRUD)
+export async function saveSubject(
+  adminUid: string,
+  input: Omit<SubjectItem, 'id'>,
+  existingId?: string
+) {
+  const id = existingId || makeSafeId('sub');
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'subjects', id), {
+        code: clampStr(input.code, 20),
+        name: clampStr(input.name, 100),
+        instructor: clampStr(input.instructor, 80),
+        credits: Math.max(1, Math.min(10, Math.round(input.credits))),
+        semester: clampStr(input.semester, 40),
+        actionLabel: clampStr(input.actionLabel, 60),
+        targetRoute: input.targetRoute === 'task' || input.targetRoute === 'calendar' ? input.targetRoute : 'resources',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'subjects', id), {
+        visibility: 'campus',
+        code: clampStr(input.code, 20),
+        name: clampStr(input.name, 100),
+        instructor: clampStr(input.instructor, 80),
+        credits: Math.max(1, Math.min(10, Math.round(input.credits))),
+        semester: clampStr(input.semester, 40),
+        actionLabel: clampStr(input.actionLabel, 60),
+        targetRoute: input.targetRoute === 'task' || input.targetRoute === 'calendar' ? input.targetRoute : 'resources',
+        createdBy: adminUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `subjects/${id}`);
+  }
+}
+
+export async function deleteSubject(id: string) {
+  try {
+    await deleteDoc(doc(db, 'subjects', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `subjects/${id}`);
+  }
+}
+
+export async function saveTimetableSlot(
+  adminUid: string,
+  input: Omit<TimetableSlot, 'id'>,
+  existingId?: string
+) {
+  const id = existingId || makeSafeId('tt');
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'timetableSlots', id), {
+        time: clampStr(input.time, 40),
+        code: clampStr(input.code, 20),
+        title: clampStr(input.title, 120),
+        meta: clampStr(input.meta, 120),
+        status: input.status,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'timetableSlots', id), {
+        visibility: 'campus',
+        time: clampStr(input.time, 40),
+        code: clampStr(input.code, 20),
+        title: clampStr(input.title, 120),
+        meta: clampStr(input.meta, 120),
+        status: input.status,
+        createdBy: adminUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `timetableSlots/${id}`);
+  }
+}
+
+export async function deleteTimetableSlot(id: string) {
+  try {
+    await deleteDoc(doc(db, 'timetableSlots', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `timetableSlots/${id}`);
+  }
+}
+
+export async function saveAssignment(
+  adminUid: string,
+  input: Omit<AssignmentItem, 'id'>,
+  existingId?: string
+) {
+  const id = existingId || makeSafeId('asg');
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'assignments', id), {
+        title: clampStr(input.title, 140),
+        course: clampStr(input.course, 140),
+        dueLabel: clampStr(input.dueLabel, 40),
+        urgency: input.urgency,
+        icon: clampStr(input.icon || 'assignment', 40),
+        hasTaskProgress: Boolean(input.hasTaskProgress),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'assignments', id), {
+        visibility: 'campus',
+        title: clampStr(input.title, 140),
+        course: clampStr(input.course, 140),
+        dueLabel: clampStr(input.dueLabel, 40),
+        urgency: input.urgency,
+        icon: clampStr(input.icon || 'assignment', 40),
+        hasTaskProgress: Boolean(input.hasTaskProgress),
+        createdBy: adminUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `assignments/${id}`);
+  }
+}
+
+export async function deleteAssignment(id: string) {
+  try {
+    await deleteDoc(doc(db, 'assignments', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `assignments/${id}`);
+  }
+}
+
+export async function saveAnnouncement(
+  adminUid: string,
+  authorName: string,
+  input: { category: string; variant: 'soft-blue' | 'tertiary'; title: string; body: string },
+  existingId?: string
+) {
+  const id = existingId || makeSafeId('ann');
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'announcements', id), {
+        category: clampStr(input.category, 40),
+        variant: input.variant,
+        timeLabel: 'Updated today',
+        title: clampStr(input.title, 140),
+        body: clampStr(input.body, 600),
+        authorName: clampStr(authorName, 80),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'announcements', id), {
+        visibility: 'campus',
+        category: clampStr(input.category, 40),
+        variant: input.variant,
+        timeLabel: 'Just now',
+        title: clampStr(input.title, 140),
+        body: clampStr(input.body, 600),
+        authorUid: adminUid,
+        authorName: clampStr(authorName, 80),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `announcements/${id}`);
+  }
+}
+
+export async function deleteAnnouncement(id: string) {
+  try {
+    await deleteDoc(doc(db, 'announcements', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `announcements/${id}`);
+  }
+}
+
+// Calendar Events (Personal or Campus CRUD)
+export async function saveCalendarEvent(
+  uid: string,
+  isAdmin: boolean,
+  input: Omit<CalendarEvent, 'id' | 'ownerUid'>,
+  existingId?: string
+) {
+  const id = existingId || makeSafeId('ev');
+  const scope = isAdmin && input.scope === 'campus' ? 'campus' : 'personal';
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'calendarEvents', id), {
+        dayKey: input.dayKey,
+        dayNumber: input.dayNumber,
+        category: input.category,
+        time: clampStr(input.time, 30),
+        title: clampStr(input.title, 120),
+        location: clampStr(input.location || '', 120),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'calendarEvents', id), {
+        ownerUid: uid,
+        scope,
+        dayKey: input.dayKey,
+        dayNumber: input.dayNumber,
+        category: input.category,
+        time: clampStr(input.time, 30),
+        title: clampStr(input.title, 120),
+        location: clampStr(input.location || '', 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `calendarEvents/${id}`);
+  }
+}
+
+export async function deleteCalendarEvent(id: string) {
+  try {
+    await deleteDoc(doc(db, 'calendarEvents', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `calendarEvents/${id}`);
+  }
+}
+
+// Resources & Moderation Queue
+export async function saveResource(
+  uid: string,
+  uploaderName: string,
+  isAdmin: boolean,
+  input: Omit<ResourceItem, 'id' | 'uploaderUid' | 'uploaderName' | 'status'>,
+  opts?: { existingId?: string; publishDirect?: boolean }
+) {
+  const id = opts?.existingId || makeSafeId('res');
+  const publishDirect = isAdmin && Boolean(opts?.publishDirect);
+  try {
+    if (opts?.existingId) {
+      const updatePayload: Record<string, unknown> = {
+        title: clampStr(input.title, 160),
+        meta: clampStr(input.meta, 200),
+        year: input.year,
+        type: input.type,
+        badgeType: clampStr(input.badgeType, 40),
+        icon: clampStr(input.icon, 40),
+        courseCode: clampStr(input.courseCode, 24),
+        summary: clampStr(input.summary, 600),
+        updatedAt: serverTimestamp(),
+      };
+      if (isAdmin) {
+        updatePayload.statusLabel = clampStr(input.statusLabel, 40);
+        updatePayload.statusVariant = input.statusVariant;
+      }
+      await updateDoc(doc(db, 'resources', id), updatePayload);
+    } else {
+      await setDoc(doc(db, 'resources', id), {
+        title: clampStr(input.title, 160),
+        meta: clampStr(input.meta, 200),
+        year: input.year,
+        type: input.type,
+        badgeType: clampStr(input.badgeType, 40),
+        status: publishDirect ? 'published' : 'pending',
+        statusLabel: publishDirect ? 'Admin Published' : 'Pending review',
+        statusVariant: publishDirect ? 'navy' : 'warning',
+        icon: clampStr(input.icon, 40),
+        courseCode: clampStr(input.courseCode, 24),
+        summary: clampStr(input.summary, 600),
+        uploaderUid: uid,
+        uploaderName: clampStr(uploaderName, 80),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, opts?.existingId ? OperationType.UPDATE : OperationType.CREATE, `resources/${id}`);
+  }
+}
+
+export async function approveOrRejectResource(
+  resourceId: string,
+  decision: 'approved' | 'rejected',
+  uploaderUid?: string,
+  title?: string
+) {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'resources', resourceId), {
+      status: decision,
+      statusLabel: decision === 'approved' ? 'Approved' : 'Rejected',
+      statusVariant: decision === 'approved' ? 'success' : 'warning',
+      updatedAt: serverTimestamp(),
+    });
+    if (uploaderUid && !uploaderUid.startsWith('example_')) {
+      const notifId = makeSafeId('notif');
+      batch.set(doc(db, 'users', uploaderUid, 'notifications', notifId), {
+        recipientUid: uploaderUid,
+        icon: decision === 'approved' ? 'verified' : 'info',
+        iconVariant: decision === 'approved' ? 'success' : 'primary',
+        title:
+          decision === 'approved'
+            ? `Your upload "${clampStr(title || 'Resource', 80)}" was approved`
+            : `Your upload "${clampStr(title || 'Resource', 80)}" needs revision`,
+        meta: 'Resource Moderation • Just now',
+        unread: true,
+        targetRoute: 'resources',
+        memberId: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `resources/${resourceId}`);
+  }
+}
+
+export async function deleteResource(id: string) {
+  try {
+    await deleteDoc(doc(db, 'resources', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `resources/${id}`);
+  }
+}
+
+// Clubs, Memberships, Sub-Groups, Messages
+export async function createClubByAdmin(
+  adminUid: string,
+  input: {
+    name: string;
+    category: string;
+    description: string;
+    leadManager: string;
+    managerUid: string;
+    icon?: string;
+  }
+) {
+  const clubId = makeSafeId('club');
+  const managerUid = clampStr(input.managerUid || adminUid, 128);
+  try {
+    // Commit parent club document first so child subcollection rules checking exists(club) succeed
+    await setDoc(doc(db, 'clubs', clubId), {
+      visibility: 'campus',
+      name: clampStr(input.name, 80),
+      icon: clampStr(input.icon || 'groups', 40),
+      category: clampStr(input.category, 50),
+      meta: `1 member • ${clampStr(input.category, 30)}`,
+      description: clampStr(input.description, 400),
+      memberCount: 1,
+      groupCount: 1,
+      leadManager: clampStr(input.leadManager, 80),
+      managerUid,
+      createdBy: adminUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const childBatch = writeBatch(db);
+    childBatch.set(doc(db, 'clubs', clubId, 'members', managerUid), {
+      uid: managerUid,
+      clubId,
+      name: clampStr(input.leadManager, 80),
+      role: 'manager',
+      joinedAt: serverTimestamp(),
+    });
+    childBatch.set(doc(db, 'clubs', clubId, 'subgroups', makeSafeId('grp')), {
+      clubId,
+      initials: 'GN',
+      name: 'General Announcements',
+      preview: `Welcome to ${clampStr(input.name, 60)}`,
+      memberCount: 1,
+      membersSummary: `1 member • ${clampStr(input.leadManager, 60)}`,
+      createdBy: adminUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await childBatch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `clubs/${clubId}`);
+  }
+}
+
+export async function updateClubDetails(
+  clubId: string,
+  updates: { name: string; category: string; description: string; icon?: string; meta?: string }
+) {
+  try {
+    await updateDoc(doc(db, 'clubs', clubId), {
+      name: clampStr(updates.name, 80),
+      category: clampStr(updates.category, 50),
+      description: clampStr(updates.description, 400),
+      icon: clampStr(updates.icon || 'groups', 40),
+      meta: clampStr(updates.meta || updates.category, 100),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `clubs/${clubId}`);
+  }
+}
+
+export async function updateClubManagerByAdmin(
+  clubId: string,
+  leadManager: string,
+  managerUid: string
+) {
+  try {
+    await updateDoc(doc(db, 'clubs', clubId), {
+      leadManager: clampStr(leadManager, 80),
+      managerUid: clampStr(managerUid, 128),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `clubs/${clubId}`);
+  }
+}
+
+export async function joinClubAtomic(club: ClubItem, uid: string, memberName: string) {
+  try {
+    const batch = writeBatch(db);
+    const nextCount = club.memberCount + 1;
+    batch.set(doc(db, 'clubs', club.id, 'members', uid), {
+      uid,
+      clubId: club.id,
+      name: clampStr(memberName, 80),
+      role: 'member',
+      joinedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'clubs', club.id), {
+      memberCount: nextCount,
+      meta: `${nextCount} member${nextCount === 1 ? '' : 's'} • ${club.groupCount} group${club.groupCount === 1 ? '' : 's'}`,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `clubs/${club.id}/members/${uid}`);
+  }
+}
+
+export async function createClubSubGroup(
+  club: ClubItem,
+  creatorUid: string,
+  creatorName: string,
+  groupName: string
+) {
+  const groupId = makeSafeId('grp');
+  const initials = makeInitials(groupName);
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'clubs', club.id, 'subgroups', groupId), {
+      clubId: club.id,
+      initials,
+      name: clampStr(groupName, 80),
+      preview: 'New group created',
+      memberCount: 1,
+      membersSummary: `1 member • ${clampStr(creatorName, 60)}`,
+      createdBy: creatorUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'clubs', club.id), {
+      groupCount: club.groupCount + 1,
+      meta: `${club.memberCount} member${club.memberCount === 1 ? '' : 's'} • ${club.groupCount + 1} groups`,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `clubs/${club.id}/subgroups/${groupId}`);
+  }
+}
+
+export async function sendClubGroupMessage(
+  clubId: string,
+  groupId: string,
+  sender: { uid: string; name: string; meta: string; avatarUrl?: string },
+  text: string
+) {
+  const msgId = makeSafeId('cm');
+  const cleanText = clampStr(text, 2000);
+  const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'clubs', clubId, 'subgroups', groupId, 'messages', msgId), {
+      clubId,
+      groupId,
+      senderUid: sender.uid,
+      senderName: clampStr(sender.name, 80),
+      senderMeta: clampStr(sender.meta, 100),
+      senderAvatar: clampStr(sender.avatarUrl || '', 500),
+      timeLabel,
+      text: cleanText,
+      attachmentName: '',
+      attachmentMeta: '',
+      createdAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'clubs', clubId, 'subgroups', groupId), {
+      preview: clampStr(`${sender.name}: ${cleanText}`, 160),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `clubs/${clubId}/subgroups/${groupId}/messages/${msgId}`
+    );
+  }
+}
+
+// Connections
+export async function togglePeerConnection(
+  currentUid: string,
+  targetUid: string,
+  existingConn?: ConnectionRecord
+) {
+  try {
+    if (!existingConn) {
+      const id = makeSafeId('conn');
+      await setDoc(doc(db, 'connections', id), {
+        fromUid: currentUid,
+        toUid: targetUid,
+        participantUids: [currentUid, targetUid],
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else if (existingConn.status === 'pending' && existingConn.toUid === currentUid) {
+      await updateDoc(doc(db, 'connections', existingConn.id), {
+        status: 'connected',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(doc(db, 'connections', existingConn.id));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'connections');
+  }
+}
+
+// Direct Messages & Conversations
+export async function startDirectConversation(
+  currentUser: UserProfile,
+  targetMember: UserProfile
+): Promise<string> {
+  const convId = makeSafeId('conv');
+  try {
+    await setDoc(doc(db, 'conversations', convId), {
+      name: clampStr(targetMember.name, 100),
+      initials: clampStr(targetMember.initials, 4),
+      avatarUrl: clampStr(targetMember.avatarUrl || '', 500),
+      subtitle: clampStr(targetMember.subtitle, 120),
+      lastMessage: 'Started a new conversation',
+      lastTime: 'Just now',
+      isGroup: false,
+      participantUids: [currentUser.id, targetMember.id],
+      memberSummaries: [
+        {
+          name: currentUser.name,
+          initials: currentUser.initials,
+          avatarUrl: currentUser.avatarUrl || '',
+        },
+        {
+          name: targetMember.name,
+          initials: targetMember.initials,
+          avatarUrl: targetMember.avatarUrl || '',
+        },
+      ],
+      sharedFiles: [],
+      createdBy: currentUser.id,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return convId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `conversations/${convId}`);
+  }
+}
+
+export async function sendDirectMessage(
+  conversationId: string,
+  sender: { uid: string; name: string; avatarUrl?: string },
+  text: string
+) {
+  const msgId = makeSafeId('dm');
+  const cleanText = clampStr(text, 2000);
+  const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'conversations', conversationId, 'messages', msgId), {
+      conversationId,
+      senderUid: sender.uid,
+      senderName: clampStr(sender.name, 80),
+      senderAvatar: clampStr(sender.avatarUrl || '', 500),
+      timeLabel,
+      text: cleanText,
+      createdAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'conversations', conversationId), {
+      lastMessage: clampStr(`${sender.name}: ${cleanText}`, 200),
+      lastTime: timeLabel,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `conversations/${conversationId}/messages/${msgId}`
+    );
+  }
+}
+
+// Opportunities
+export async function saveOpportunity(
+  authorUid: string,
+  authorName: string,
+  input: Omit<OpportunityItem, 'id' | 'saved' | 'authorUid' | 'authorName'>,
+  existingId?: string
+) {
+  const id = existingId || makeSafeId('opp');
+  const cleanReqs = input.requirements.map((r) => clampStr(r, 100)).filter(Boolean).slice(0, 10);
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'opportunities', id), {
+        category: input.category,
+        closesLabel: clampStr(input.closesLabel, 40),
+        title: clampStr(input.title, 140),
+        description: clampStr(input.description, 600),
+        organizer: clampStr(input.organizer, 120),
+        location: clampStr(input.location, 120),
+        requirements: cleanReqs,
+        authorName: clampStr(authorName, 80),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'opportunities', id), {
+        visibility: 'campus',
+        category: input.category,
+        closesLabel: clampStr(input.closesLabel, 40),
+        title: clampStr(input.title, 140),
+        description: clampStr(input.description, 600),
+        organizer: clampStr(input.organizer, 120),
+        location: clampStr(input.location, 120),
+        requirements: cleanReqs,
+        authorUid,
+        authorName: clampStr(authorName, 80),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `opportunities/${id}`);
+  }
+}
+
+export async function deleteOpportunity(id: string) {
+  try {
+    await deleteDoc(doc(db, 'opportunities', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `opportunities/${id}`);
+  }
+}
+
+// Notifications
+export async function markNotificationRead(uid: string, notifId: string) {
+  try {
+    await updateDoc(doc(db, 'users', uid, 'notifications', notifId), {
+      unread: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/notifications/${notifId}`);
+  }
+}
+
+export async function markAllNotificationsRead(uid: string, unreadIds: string[]) {
+  if (unreadIds.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const id of unreadIds.slice(0, 40)) {
+      batch.update(doc(db, 'users', uid, 'notifications', id), {
+        unread: false,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/notifications`);
+  }
+}
+
+// Verifications & Admin Registry
+export async function submitVerificationRequest(userProfile: UserProfile) {
+  const id = makeSafeId('ver');
+  try {
+    await setDoc(doc(db, 'verifications', id), {
+      studentUid: userProfile.id,
+      studentName: clampStr(userProfile.name, 80),
+      program: clampStr(`${userProfile.program} ${userProfile.departmentCode} (${userProfile.semester})`, 80),
+      submittedLabel: 'Verification requested • Just now',
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `verifications/${id}`);
+  }
+}
+
+export async function decideVerification(
+  ver: VerificationRecord,
+  decision: 'approved' | 'rejected'
+) {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'verifications', ver.id), {
+      status: decision,
+      updatedAt: serverTimestamp(),
+    });
+    if (decision === 'approved' && !ver.studentUid.startsWith('example_')) {
+      const profileRef = doc(db, 'profiles', ver.studentUid);
+      const profileSnap = await getDoc(profileRef);
+      if (profileSnap.exists()) {
+        batch.update(profileRef, {
+          verified: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const notifId = makeSafeId('notif');
+      batch.set(doc(db, 'users', ver.studentUid, 'notifications', notifId), {
+        recipientUid: ver.studentUid,
+        icon: 'verified',
+        iconVariant: 'success',
+        title: 'Your campus profile verification is complete',
+        meta: 'Campus Admin • Just now',
+        unread: true,
+        targetRoute: 'profile',
+        memberId: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `verifications/${ver.id}`);
+  }
+}
+
+export async function listAdmins(): Promise<AdminEntry[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'admins'), limit(30)));
+    return snap.docs.map((d) => ({
+      uid: d.id,
+      email: String(d.data().email || ''),
+      grantedBy: String(d.data().grantedBy || ''),
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'admins');
+  }
+}
