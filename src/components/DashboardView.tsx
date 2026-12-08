@@ -9,6 +9,7 @@ import {
   UserProfile,
 } from '../data/campusData';
 import { Avatar } from './Avatar';
+import { ConnectionActionControls } from './ConnectionActionControls';
 
 interface DashboardViewProps {
   currentUser: UserProfile;
@@ -20,7 +21,9 @@ interface DashboardViewProps {
   events: CalendarEvent[];
   members: UserProfile[];
   onNavigate: (route: PageRoute, opts?: { memberId?: string; clubId?: string; aiPrompt?: string }) => void;
-  onToggleConnect: (memberId: string) => void;
+  onSendConnectionRequest: (memberId: string) => void;
+  onAcceptConnectionRequest: (memberId: string) => void;
+  onRemoveConnection: (memberId: string) => void;
   onOpenUploadModal: () => void;
   onOpenAddEventModal: () => void;
   onSaveTimetableSlot: (input: Omit<TimetableSlot, 'id'>, existingId?: string) => Promise<void>;
@@ -44,7 +47,9 @@ export function DashboardView({
   events,
   members,
   onNavigate,
-  onToggleConnect,
+  onSendConnectionRequest,
+  onAcceptConnectionRequest,
+  onRemoveConnection,
   onOpenUploadModal,
   onOpenAddEventModal,
   onSaveTimetableSlot,
@@ -55,7 +60,13 @@ export function DashboardView({
   onDeleteAnnouncement,
 }: DashboardViewProps) {
   const firstName = currentUser.name.split(' ')[0];
-  const suggestedPeers = members.filter((m) => m.id !== currentUser.id).slice(0, 3);
+  const suggestedPeers = members
+    .filter((m) => m.id !== currentUser.id)
+    .sort((a, b) =>
+      (a.connectionDirection === 'incoming_pending' ? 0 : 1) -
+      (b.connectionDirection === 'incoming_pending' ? 0 : 1)
+    )
+    .slice(0, 4);
   const upcomingEvents = events.slice(0, 3);
 
   // Admin inline editors
@@ -795,23 +806,13 @@ export function DashboardView({
                         </span>
                       </div>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onToggleConnect(peer.id)}
-                      className={`px-3 py-1.5 rounded font-label text-label-md transition-colors duration-state-change shrink-0 ${
-                        peer.connectionStatus === 'connected'
-                          ? 'bg-success-container text-on-success-container'
-                          : peer.connectionStatus === 'pending'
-                            ? 'bg-light-surface border border-light-outline-variant text-light-on-surface-variant'
-                            : 'bg-soft-blue text-on-soft-blue hover:bg-light-primary hover:text-light-on-primary'
-                      }`}
-                    >
-                      {peer.connectionStatus === 'connected'
-                        ? 'Connected'
-                        : peer.connectionStatus === 'pending'
-                          ? 'Pending'
-                          : 'Connect'}
-                    </button>
+                    <ConnectionActionControls
+                      member={peer}
+                      currentUid={currentUser.id}
+                      onSendRequest={onSendConnectionRequest}
+                      onAcceptRequest={onAcceptConnectionRequest}
+                      onRemoveConnection={onRemoveConnection}
+                    />
                   </div>
                 ))
               )}

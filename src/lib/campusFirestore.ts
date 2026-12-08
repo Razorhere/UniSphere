@@ -3,7 +3,6 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -24,11 +23,13 @@ import {
   AssignmentItem,
   CalendarEvent,
   ChecklistTask,
+  ClubAnnouncement,
   ClubItem,
   ClubMessage,
   ClubSubGroup,
   ConversationItem,
   DirectMessage,
+  INSTITUTIONS,
   NotificationItem,
   OpportunityItem,
   PageRoute,
@@ -43,6 +44,8 @@ export interface PrivateAccountSettings {
   uid: string;
   email: string;
   institutionId: string;
+  institutionLocked: boolean;
+  accountType: 'student' | 'teacher';
   themeMode: ThemeMode;
   autoDarkAfter8pm: boolean;
   showProfileInDirectory: boolean;
@@ -70,13 +73,42 @@ export interface ConnectionRecord {
 
 export interface AdminEntry {
   uid: string;
+  institutionId: string;
+  name: string;
   email: string;
+  department: string;
+  designation: string;
+  employeeId: string;
   grantedBy: string;
+}
+
+export interface AdminRequestRecord {
+  uid: string;
+  institutionId: string;
+  name: string;
+  email: string;
+  department: string;
+  designation: string;
+  employeeId: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewedBy: string;
+}
+
+function uniCol(institutionId: string, ...segments: string[]) {
+  return collection(db, 'universities', institutionId, ...(segments as [string, ...string[]]));
+}
+
+function uniDoc(institutionId: string, ...segments: string[]) {
+  return doc(db, 'universities', institutionId, ...(segments as [string, ...string[]]));
 }
 
 export function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+export function makeConnectionPairId(uidA: string, uidB: string): string {
+  return uidA < uidB ? `${uidA}__${uidB}` : `${uidB}__${uidA}`;
 }
 
 function clampStr(value: string | undefined | null, maxLen: number, fallback = ''): string {
@@ -99,105 +131,37 @@ function toMillis(val: unknown): number {
   return 0;
 }
 
-// ---- First-Sign-In User Account & Profile Bootstrap ----
+// ---- Stage 1: Private Account Bootstrap (Cross-University Identity & Tenant Lock) ----
 
-export async function ensureUserWorkspaceDocs(
+export async function ensureUserPrivateAccount(
   user: User,
-  isAdmin: boolean
+  isSuperAdmin: boolean
 ): Promise<{
-  profile: UserProfile;
   privateAccount: PrivateAccountSettings;
-  isFirstTime: boolean;
+  isFirstTimeAccount: boolean;
 }> {
   const uid = user.uid;
-  const displayName = clampStr(user.displayName || user.email?.split('@')[0] || 'Campus Member', 80);
-  const initials = makeInitials(displayName);
-  const avatarUrl = clampStr(user.photoURL || '', 500);
   const email = clampStr(user.email || `${uid}@campus.edu`, 160);
-
-  const profileRef = doc(db, 'profiles', uid);
   const privateRef = doc(db, 'users', uid, 'private', 'account');
 
-  let profileSnap;
   let privateSnap;
   try {
-    [profileSnap, privateSnap] = await Promise.all([getDoc(profileRef), getDoc(privateRef)]);
+    privateSnap = await getDoc(privateRef);
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `profiles/${uid}`);
-  }
-
-  let isFirstTime = false;
-  let profileData: UserProfile;
-  let privateData: PrivateAccountSettings;
-
-  if (!profileSnap.exists()) {
-    isFirstTime = true;
-    const newProfilePayload = {
-      uid,
-      visibility: 'campus' as const,
-      institutionId: 'bcet',
-      name: displayName,
-      initials,
-      avatarUrl,
-      department: 'Computer Science & Engineering (CSE)',
-      departmentCode: 'CSE',
-      program: 'B.Tech',
-      admissionYear: '2024',
-      currentYear: '3rd Year',
-      semester: 'Semester 5',
-      role: 'Student' as const,
-      subtitle: 'B.Tech Computer Science & Engineering • 3rd Year (Sem 5) • BCET',
-      verified: isAdmin,
-      bio: 'Campus member on Unisphere. Edit your bio, skills, and projects from My Profile.',
-      skills: ['TypeScript'],
-      clubs: [],
-      projects: [],
-      onboarded: false,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    try {
-      await setDoc(profileRef, newProfilePayload);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `profiles/${uid}`);
-    }
-    profileData = {
-      id: uid,
-      name: newProfilePayload.name,
-      initials: newProfilePayload.initials,
-      avatarUrl: newProfilePayload.avatarUrl || undefined,
-      department: newProfilePayload.department,
-      departmentCode: newProfilePayload.departmentCode,
-      program: newProfilePayload.program,
-      admissionYear: newProfilePayload.admissionYear,
-      currentYear: newProfilePayload.currentYear,
-      semester: newProfilePayload.semester,
-      role: newProfilePayload.role,
-      subtitle: newProfilePayload.subtitle,
-      verified: newProfilePayload.verified,
-      bio: newProfilePayload.bio,
-      skills: newProfilePayload.skills,
-      clubs: newProfilePayload.clubs,
-      mutualConnections: 0,
-      totalConnections: 0,
-      connectionStatus: 'connected',
-      projects: newProfilePayload.projects,
-      onboarded: false,
-      institutionId: 'bcet',
-    };
-  } else {
-    profileData = mapProfileDoc(profileSnap.id, profileSnap.data());
+    handleFirestoreError(error, OperationType.GET, `users/${uid}/private/account`);
   }
 
   if (!privateSnap.exists()) {
     const newPrivatePayload = {
       uid,
       email,
-      institutionId: profileData.institutionId || 'bcet',
+      institutionId: 'bcet',
+      institutionLocked: false,
+      accountType: isSuperAdmin ? ('teacher' as const) : ('student' as const),
       themeMode: 'light' as ThemeMode,
       autoDarkAfter8pm: true,
       showProfileInDirectory: true,
-      allowDirectMessages: true,
+      allowDirectMessages: false,
       emailNotifications: true,
       savedOpportunityIds: [] as string[],
       createdAt: serverTimestamp(),
@@ -210,7 +174,7 @@ export async function ensureUserWorkspaceDocs(
       batch.set(privateRef, newPrivatePayload);
       batch.set(starterTaskRef, {
         ownerUid: uid,
-        label: 'Review CS-501 DBMS Unit 3 notes',
+        label: 'Review semester syllabus and connect with classmates',
         done: false,
         badge: 'Starter task',
         badgeVariant: 'info',
@@ -221,7 +185,7 @@ export async function ensureUserWorkspaceDocs(
         recipientUid: uid,
         icon: 'verified',
         iconVariant: 'success',
-        title: 'Welcome to your live Unisphere campus workspace',
+        title: 'Welcome to your isolated Unisphere university workspace',
         meta: 'Workspace ready • Just now',
         unread: true,
         targetRoute: 'dashboard',
@@ -233,64 +197,222 @@ export async function ensureUserWorkspaceDocs(
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `users/${uid}/private/account`);
     }
-    privateData = {
-      uid,
-      email,
-      institutionId: newPrivatePayload.institutionId,
-      themeMode: newPrivatePayload.themeMode,
-      autoDarkAfter8pm: newPrivatePayload.autoDarkAfter8pm,
-      showProfileInDirectory: newPrivatePayload.showProfileInDirectory,
-      allowDirectMessages: newPrivatePayload.allowDirectMessages,
-      emailNotifications: newPrivatePayload.emailNotifications,
-      savedOpportunityIds: [],
-    };
-  } else {
-    const d = privateSnap.data();
-    privateData = {
-      uid: String(d.uid || uid),
-      email: String(d.email || email),
-      institutionId: String(d.institutionId || 'bcet'),
-      themeMode: (d.themeMode as ThemeMode) || 'light',
-      autoDarkAfter8pm: Boolean(d.autoDarkAfter8pm ?? true),
-      showProfileInDirectory: Boolean(d.showProfileInDirectory ?? true),
-      allowDirectMessages: Boolean(d.allowDirectMessages ?? true),
-      emailNotifications: Boolean(d.emailNotifications ?? true),
-      savedOpportunityIds: Array.isArray(d.savedOpportunityIds) ? d.savedOpportunityIds.map(String) : [],
+
+    return {
+      isFirstTimeAccount: true,
+      privateAccount: {
+        uid,
+        email,
+        institutionId: 'bcet',
+        institutionLocked: false,
+        accountType: isSuperAdmin ? 'teacher' : 'student',
+        themeMode: 'light',
+        autoDarkAfter8pm: true,
+        showProfileInDirectory: true,
+        allowDirectMessages: false,
+        emailNotifications: true,
+        savedOpportunityIds: [],
+      },
     };
   }
 
-  return { profile: profileData, privateAccount: privateData, isFirstTime };
+  const d = privateSnap.data();
+  const validInst = d.institutionId === 'nitd' ? 'nitd' : 'bcet';
+  const hasNewFields =
+    typeof d.institutionLocked === 'boolean' &&
+    (d.accountType === 'student' || d.accountType === 'teacher');
+
+  const accountType: 'student' | 'teacher' = isSuperAdmin
+    ? 'teacher'
+    : d.accountType === 'teacher'
+      ? 'teacher'
+      : 'student';
+  const institutionLocked = typeof d.institutionLocked === 'boolean' ? d.institutionLocked : false;
+
+  // Seamlessly migrate legacy private account docs missing institutionLocked/accountType
+  if (!hasNewFields) {
+    try {
+      await setDoc(privateRef, {
+        uid,
+        email: String(d.email || email),
+        institutionId: validInst,
+        institutionLocked,
+        accountType,
+        themeMode: (d.themeMode as ThemeMode) || 'light',
+        autoDarkAfter8pm: Boolean(d.autoDarkAfter8pm ?? true),
+        showProfileInDirectory: Boolean(d.showProfileInDirectory ?? true),
+        allowDirectMessages: Boolean(d.allowDirectMessages ?? false),
+        emailNotifications: Boolean(d.emailNotifications ?? true),
+        savedOpportunityIds: Array.isArray(d.savedOpportunityIds)
+          ? d.savedOpportunityIds.map(String).slice(0, 50)
+          : [],
+        createdAt: d.createdAt instanceof Timestamp ? d.createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/private/account`);
+    }
+  }
+
+  return {
+    isFirstTimeAccount: false,
+    privateAccount: {
+      uid: String(d.uid || uid),
+      email: String(d.email || email),
+      institutionId: validInst,
+      institutionLocked,
+      accountType,
+      themeMode: (d.themeMode as ThemeMode) || 'light',
+      autoDarkAfter8pm: Boolean(d.autoDarkAfter8pm ?? true),
+      showProfileInDirectory: Boolean(d.showProfileInDirectory ?? true),
+      allowDirectMessages: Boolean(d.allowDirectMessages ?? false),
+      emailNotifications: Boolean(d.emailNotifications ?? true),
+      savedOpportunityIds: Array.isArray(d.savedOpportunityIds) ? d.savedOpportunityIds.map(String) : [],
+    },
+  };
 }
 
-// ---- Guarded One-Time 1-Example-Per-Space Campus Seed (Admin Only) ----
+// ---- Stage 2: University-Scoped Profile Bootstrap ----
 
-export async function seedOneExampleCampusData(adminUser: User): Promise<boolean> {
-  const bootstrapRef = doc(db, 'system', 'bootstrap');
+export async function getOrCreateUniversityProfile(
+  institutionId: string,
+  user: User,
+  opts: { isAdmin: boolean; autoCreate: boolean; roleOverride?: 'Student' | 'Faculty' | 'Alumni' }
+): Promise<{ profile: UserProfile | null; created: boolean }> {
+  const uid = user.uid;
+  const profileRef = uniDoc(institutionId, 'profiles', uid);
+  const instInfo = INSTITUTIONS.find((i) => i.id === institutionId) ?? INSTITUTIONS[0];
+
+  let snap;
+  try {
+    snap = await getDoc(profileRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `universities/${institutionId}/profiles/${uid}`);
+  }
+
+  if (snap.exists()) {
+    return { profile: mapProfileDoc(snap.id, snap.data()), created: false };
+  }
+
+  if (!opts.autoCreate) {
+    return { profile: null, created: false };
+  }
+
+  const displayName = clampStr(user.displayName || user.email?.split('@')[0] || 'Campus Member', 80);
+  const initials = makeInitials(displayName);
+  const avatarUrl = clampStr(user.photoURL || '', 500);
+  const role: 'Student' | 'Faculty' | 'Alumni' = opts.roleOverride ?? (opts.isAdmin ? 'Faculty' : 'Student');
+  const subtitle =
+    role === 'Faculty'
+      ? `Faculty Administrator • Computer Science & Engineering • ${instInfo.shortName}`
+      : `B.Tech Computer Science & Engineering • 3rd Year (Sem 5) • ${instInfo.shortName}`;
+
+  const payload = {
+    uid,
+    visibility: 'campus' as const,
+    institutionId,
+    name: displayName,
+    initials,
+    avatarUrl,
+    department: 'Computer Science & Engineering (CSE)',
+    departmentCode: 'CSE',
+    program: role === 'Faculty' ? 'Faculty' : 'B.Tech',
+    admissionYear: '2024',
+    currentYear: role === 'Faculty' ? 'Faculty' : '3rd Year',
+    semester: role === 'Faculty' ? 'Administration' : 'Semester 5',
+    role,
+    subtitle,
+    verified: opts.isAdmin,
+    bio:
+      role === 'Faculty'
+        ? `Campus faculty administrator at ${instInfo.fullName}.`
+        : `Member at ${instInfo.fullName}. Edit your bio, skills, and projects from My Profile.`,
+    skills: role === 'Faculty' ? ['Academic Administration', 'Mentorship'] : ['TypeScript'],
+    clubs: [],
+    projects: [],
+    onboarded: opts.isAdmin,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(profileRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `universities/${institutionId}/profiles/${uid}`);
+  }
+
+  return {
+    created: true,
+    profile: {
+      id: uid,
+      name: payload.name,
+      initials: payload.initials,
+      avatarUrl: payload.avatarUrl || undefined,
+      department: payload.department,
+      departmentCode: payload.departmentCode,
+      program: payload.program,
+      admissionYear: payload.admissionYear,
+      currentYear: payload.currentYear,
+      semester: payload.semester,
+      role: payload.role,
+      subtitle: payload.subtitle,
+      verified: payload.verified,
+      bio: payload.bio,
+      skills: payload.skills,
+      clubs: payload.clubs,
+      mutualConnections: 0,
+      totalConnections: 0,
+      connectionStatus: 'connected',
+      connectionDirection: 'connected',
+      projects: [],
+      onboarded: payload.onboarded,
+      institutionId,
+    },
+  };
+}
+
+// ---- Per-University Guarded One-Time 1-Example-Per-Space Seed (University Admin Only) ----
+
+export async function seedOneExampleCampusData(
+  institutionId: string,
+  adminUser: User
+): Promise<boolean> {
+  const bootstrapRef = uniDoc(institutionId, 'system', 'bootstrap');
   try {
     const snap = await getDoc(bootstrapRef);
     if (snap.exists() && snap.data().seeded === true) {
       return false;
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, 'system/bootstrap');
+    handleFirestoreError(error, OperationType.GET, `universities/${institutionId}/system/bootstrap`);
   }
 
   const uid = adminUser.uid;
   const adminName = clampStr(adminUser.displayName || 'Campus Admin', 80);
   const adminAvatar = clampStr(adminUser.photoURL || '', 500);
+  const isNit = institutionId === 'nitd';
+  const instShort = isNit ? 'NIT DGP' : 'BCET';
+
+  const examplePeerId = isNit ? 'example_ananya_roy' : 'example_priya_sen';
+  const examplePeerName = isNit ? 'Ananya Roy' : 'Priya Sen';
+  const examplePeerInitials = isNit ? 'AR' : 'PS';
+  const examplePeerAvatar = isNit ? AVATARS.ananya : AVATARS.priya;
+  const exampleClubId = isNit ? 'example_nit_coding_soc' : 'example_bcet_coding_club';
+  const exampleClubName = isNit ? 'NIT Durgapur Coding Society' : 'BCET Coding Club';
+  const examplePairId = makeConnectionPairId(uid, examplePeerId);
 
   try {
-    // Batch 1: Top-level parent documents (must commit before child subcollections whose rules check exists(parent))
+    // Batch 1: Top-level university documents + connected example peer relationship
     const parentsBatch = writeBatch(db);
 
     // 1. One example peer profile
-    parentsBatch.set(doc(db, 'profiles', 'example_priya_sen'), {
-      uid: 'example_priya_sen',
+    parentsBatch.set(uniDoc(institutionId, 'profiles', examplePeerId), {
+      uid: examplePeerId,
       visibility: 'campus',
-      institutionId: 'bcet',
-      name: 'Priya Sen',
-      initials: 'PS',
-      avatarUrl: AVATARS.priya,
+      institutionId,
+      name: examplePeerName,
+      initials: examplePeerInitials,
+      avatarUrl: examplePeerAvatar,
       department: 'Computer Science & Engineering (CSE)',
       departmentCode: 'CSE',
       program: 'B.Tech',
@@ -298,16 +420,20 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
       currentYear: '3rd Year',
       semester: 'Semester 5',
       role: 'Student',
-      subtitle: 'B.Tech Computer Science & Engineering • 3rd Year (Sem 5) • BCET',
+      subtitle: `B.Tech Computer Science & Engineering • 3rd Year (Sem 5) • ${instShort}`,
       verified: true,
-      bio: 'Third-year CSE student exploring distributed systems, database internals, and open-source TypeScript tooling.',
-      skills: ['TypeScript', 'PostgreSQL', 'Operating Systems'],
-      clubs: ['BCET Coding Club'],
+      bio: isNit
+        ? 'Third-year CSE student at NIT Durgapur researching compiler optimization and systems programming.'
+        : 'Third-year CSE student at BCET exploring distributed systems, database internals, and open-source TypeScript tooling.',
+      skills: isNit ? ['C++', 'Compilers', 'Linux'] : ['TypeScript', 'PostgreSQL', 'Operating Systems'],
+      clubs: [exampleClubName],
       projects: [
         {
-          title: 'CPU Scheduling Simulator (Round Robin)',
-          tag: 'CS-503',
-          description: 'Interactive process queue visualizer with Gantt chart export.',
+          title: isNit ? 'LLVM Toy Optimizer' : 'CPU Scheduling Simulator (Round Robin)',
+          tag: isNit ? 'CS-304' : 'CS-503',
+          description: isNit
+            ? 'Static control-flow graph analyzer and dead-code elimination pass.'
+            : 'Interactive process queue visualizer with Gantt chart export.',
         },
       ],
       onboarded: true,
@@ -316,11 +442,11 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
     });
 
     // 2. One example subject
-    parentsBatch.set(doc(db, 'subjects', 'example_cs501'), {
+    parentsBatch.set(uniDoc(institutionId, 'subjects', 'example_sub1'), {
       visibility: 'campus',
-      code: 'CS-501',
-      name: 'Database Management Systems',
-      instructor: 'Prof. S. Mukherjee',
+      code: isNit ? 'CS-301' : 'CS-501',
+      name: isNit ? 'Design & Analysis of Algorithms' : 'Database Management Systems',
+      instructor: isNit ? 'Prof. R. Sengupta' : 'Prof. S. Mukherjee',
       credits: 4,
       semester: 'Semester 5 (Current)',
       actionLabel: 'View notes & PYQs →',
@@ -331,12 +457,14 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
     });
 
     // 3. One example timetable slot
-    parentsBatch.set(doc(db, 'timetableSlots', 'example_tt1'), {
+    parentsBatch.set(uniDoc(institutionId, 'timetableSlots', 'example_tt1'), {
       visibility: 'campus',
       time: '09:30 – 10:30',
-      code: 'CS-501',
-      title: 'CS-501 • Database Management Systems',
-      meta: 'Prof. S. Mukherjee • Room B-204',
+      code: isNit ? 'CS-301' : 'CS-501',
+      title: isNit
+        ? 'CS-301 • Design & Analysis of Algorithms'
+        : 'CS-501 • Database Management Systems',
+      meta: isNit ? 'Prof. R. Sengupta • MAB-201' : 'Prof. S. Mukherjee • Room B-204',
       status: 'In progress',
       createdBy: uid,
       createdAt: serverTimestamp(),
@@ -344,10 +472,12 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
     });
 
     // 4. One example assignment
-    parentsBatch.set(doc(db, 'assignments', 'example_asg1'), {
+    parentsBatch.set(uniDoc(institutionId, 'assignments', 'example_asg1'), {
       visibility: 'campus',
-      title: 'CPU Scheduling Simulator (Round Robin)',
-      course: 'CS-503 Operating Systems • Group Submission',
+      title: isNit ? 'Dynamic Programming Lab Set 4' : 'CPU Scheduling Simulator (Round Robin)',
+      course: isNit
+        ? 'CS-301 Algorithms • Individual Submission'
+        : 'CS-503 Operating Systems • Group Submission',
       dueLabel: 'Dec 11',
       urgency: 'info',
       icon: 'code',
@@ -357,14 +487,18 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
       updatedAt: serverTimestamp(),
     });
 
-    // 5. One example announcement
-    parentsBatch.set(doc(db, 'announcements', 'example_ann1'), {
+    // 5. One example campus announcement
+    parentsBatch.set(uniDoc(institutionId, 'announcements', 'example_ann1'), {
       visibility: 'campus',
-      category: 'Clubs',
+      category: 'Campus',
       variant: 'soft-blue',
       timeLabel: 'Today',
-      title: 'BCET Robotics & IoT Guild: Winter Hardware Sprint',
-      body: 'Team registrations are open for 2nd and 3rd year students. Orientation takes place Friday at Seminar Hall 1.',
+      title: isNit
+        ? 'NIT Durgapur Winter Research & Systems Symposium'
+        : 'BCET Robotics & IoT Guild: Winter Hardware Sprint',
+      body: isNit
+        ? 'Abstract submissions for undergraduate systems projects are open through Friday at the Main Academic Building.'
+        : 'Team registrations are open for 2nd and 3rd year students. Orientation takes place Friday at Seminar Hall 1.',
       authorUid: uid,
       authorName: adminName,
       createdAt: serverTimestamp(),
@@ -372,23 +506,25 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
     });
 
     // 6. One example calendar event
-    parentsBatch.set(doc(db, 'calendarEvents', 'example_ev1'), {
+    parentsBatch.set(uniDoc(institutionId, 'calendarEvents', 'example_ev1'), {
       ownerUid: uid,
       scope: 'campus',
       dayKey: 'mon7',
       dayNumber: 7,
       category: 'Classes',
       time: '09:30 AM',
-      title: 'CS-501 DBMS Lecture',
-      location: 'Room B-204',
+      title: isNit ? 'CS-301 Algorithms Lecture' : 'CS-501 DBMS Lecture',
+      location: isNit ? 'MAB-201' : 'Room B-204',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
     // 7. One example resource
-    parentsBatch.set(doc(db, 'resources', 'example_res1'), {
-      title: 'CS-501 DBMS Previous-Year Question Set (2021–2024)',
-      meta: '3rd Year • CSE • Sem 5 • Published by Campus Admin',
+    parentsBatch.set(uniDoc(institutionId, 'resources', 'example_res1'), {
+      title: isNit
+        ? 'CS-301 Algorithms Previous-Year Question Bank (2021–2024)'
+        : 'CS-501 DBMS Previous-Year Question Set (2021–2024)',
+      meta: `3rd Year • CSE • Sem 5 • Published by ${instShort} Admin`,
       year: '3rd Year',
       type: 'PYQs',
       badgeType: 'PYQ',
@@ -396,7 +532,7 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
       statusLabel: 'Approved',
       statusVariant: 'success',
       icon: 'picture_as_pdf',
-      courseCode: 'CS-501',
+      courseCode: isNit ? 'CS-301' : 'CS-501',
       summary: 'Compiled university exam question papers with unit-wise index and marking scheme highlights.',
       uploaderUid: uid,
       uploaderName: adminName,
@@ -405,13 +541,13 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
     });
 
     // 8. One example club (parent doc)
-    parentsBatch.set(doc(db, 'clubs', 'example_coding_club'), {
+    parentsBatch.set(uniDoc(institutionId, 'clubs', exampleClubId), {
       visibility: 'campus',
-      name: 'BCET Coding Club',
+      name: exampleClubName,
       icon: 'terminal',
       category: 'Technical Society',
       meta: '1 member • 1 group',
-      description: 'Official coding community for DSA prep, open-source sprints, and campus hackathons.',
+      description: `Official ${instShort} coding community for DSA prep, open-source sprints, and campus hackathons.`,
       memberCount: 1,
       groupCount: 1,
       leadManager: adminName,
@@ -422,14 +558,14 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
     });
 
     // 9. One example opportunity
-    parentsBatch.set(doc(db, 'opportunities', 'example_opp1'), {
+    parentsBatch.set(uniDoc(institutionId, 'opportunities', 'example_opp1'), {
       visibility: 'campus',
       category: 'Hackathon',
       closesLabel: 'Closes Dec 18',
-      title: 'Eastern India Campus Buildathon 2026',
+      title: isNit ? 'NIT DGP Open-Source Winter Build' : 'BCET Campus Buildathon 2026',
       description: '36-hour team challenge focused on civic tech, campus utilities, and developer tools.',
-      organizer: 'BCET Coding Club & Regional Tech Collective',
-      location: 'Durgapur • Hybrid',
+      organizer: `${exampleClubName}`,
+      location: `${instShort} • Hybrid`,
       requirements: ['Team of 2–4 students', 'Working prototype demo'],
       authorUid: uid,
       authorName: adminName,
@@ -438,51 +574,41 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
     });
 
     // 10. One example verification request
-    parentsBatch.set(doc(db, 'verifications', 'example_ver1'), {
-      studentUid: 'example_soham_dey',
-      studentName: 'Soham Dey',
-      program: 'B.Tech CSE (Sem 5)',
+    parentsBatch.set(uniDoc(institutionId, 'verifications', 'example_ver1'), {
+      studentUid: isNit ? 'example_nit_student' : 'example_soham_dey',
+      studentName: isNit ? 'Rohan Verma' : 'Soham Dey',
+      program: `B.Tech CSE (Sem 5) • ${instShort}`,
       submittedLabel: 'College ID uploaded • Pending verification',
       status: 'pending',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
-    // 11. One example direct conversation (parent doc)
-    parentsBatch.set(doc(db, 'conversations', 'example_conv1'), {
-      name: 'Priya Sen',
-      initials: 'PS',
-      avatarUrl: AVATARS.priya,
-      subtitle: 'B.Tech CSE • 3rd Year (Sem 5)',
-      lastMessage: 'All 14 unit tests for the Round Robin scheduler passed!',
-      lastTime: '11:08 AM',
-      isGroup: false,
-      participantUids: [uid, 'example_priya_sen'],
-      memberSummaries: [
-        { name: adminName, initials: makeInitials(adminName), avatarUrl: adminAvatar },
-        { name: 'Priya Sen', initials: 'PS', avatarUrl: AVATARS.priya },
-      ],
-      sharedFiles: [{ name: 'gantt_report_v2.pdf', targetRoute: 'task' }],
-      createdBy: uid,
+    // 11. One connected example peer relationship (satisfies connection-gated messaging rule!)
+    parentsBatch.set(uniDoc(institutionId, 'connections', examplePairId), {
+      fromUid: uid,
+      toUid: examplePeerId,
+      participantUids: [uid, examplePeerId],
+      status: 'connected',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
     await parentsBatch.commit();
 
-    // Batch 2: Child subcollections whose security rules verify exists(parent)
+    // Batch 2: Club child docs + official club announcement + connection-gated conversation
     const childrenBatch = writeBatch(db);
 
-    childrenBatch.set(doc(db, 'clubs', 'example_coding_club', 'members', uid), {
+    childrenBatch.set(uniDoc(institutionId, 'clubs', exampleClubId, 'members', uid), {
       uid,
-      clubId: 'example_coding_club',
+      clubId: exampleClubId,
       name: adminName,
       role: 'manager',
       joinedAt: serverTimestamp(),
     });
 
-    childrenBatch.set(doc(db, 'clubs', 'example_coding_club', 'subgroups', 'example_dsa_prep'), {
-      clubId: 'example_coding_club',
+    childrenBatch.set(uniDoc(institutionId, 'clubs', exampleClubId, 'subgroups', 'example_dsa_prep'), {
+      clubId: exampleClubId,
       initials: 'DS',
       name: 'DSA & Interview Prep',
       preview: 'Welcome to DSA & Interview Prep!',
@@ -493,39 +619,73 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
       updatedAt: serverTimestamp(),
     });
 
+    childrenBatch.set(
+      uniDoc(institutionId, 'clubs', exampleClubId, 'announcements', 'example_club_ann1'),
+      {
+        clubId: exampleClubId,
+        title: `Welcome to ${exampleClubName}`,
+        body: 'Weekly practice sheets and mock interview schedules will be posted here by your Student Manager. Join the sub-groups below to collaborate with peers.',
+        authorUid: uid,
+        authorName: adminName,
+        authorRole: 'Student Manager',
+        timeLabel: 'Today',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }
+    );
+
+    childrenBatch.set(uniDoc(institutionId, 'conversations', 'example_conv1'), {
+      name: examplePeerName,
+      initials: examplePeerInitials,
+      avatarUrl: examplePeerAvatar,
+      subtitle: `B.Tech CSE • 3rd Year (Sem 5) • ${instShort}`,
+      lastMessage: 'All unit tests passed! Ready to review the report.',
+      lastTime: '11:08 AM',
+      isGroup: false,
+      connectionPairId: examplePairId,
+      participantUids: [uid, examplePeerId],
+      memberSummaries: [
+        { name: adminName, initials: makeInitials(adminName), avatarUrl: adminAvatar },
+        { name: examplePeerName, initials: examplePeerInitials, avatarUrl: examplePeerAvatar },
+      ],
+      sharedFiles: [{ name: 'lab_report_v2.pdf', targetRoute: 'task' }],
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
     await childrenBatch.commit();
 
-    // Batch 3: Grandchild messages + bootstrap sentinel (marks seeding complete only after all docs commit)
+    // Batch 3: Grandchild messages + bootstrap sentinel
     const leafBatch = writeBatch(db);
 
     leafBatch.set(
-      doc(db, 'clubs', 'example_coding_club', 'subgroups', 'example_dsa_prep', 'messages', 'example_cm1'),
+      uniDoc(institutionId, 'clubs', exampleClubId, 'subgroups', 'example_dsa_prep', 'messages', 'example_cm1'),
       {
-        clubId: 'example_coding_club',
+        clubId: exampleClubId,
         groupId: 'example_dsa_prep',
         senderUid: uid,
         senderName: adminName,
         senderMeta: `${adminName} • Student Manager`,
         senderAvatar: adminAvatar,
         timeLabel: '10:00 AM',
-        text: 'Welcome to the BCET Coding Club DSA & Interview Prep channel. Share weekly practice sets and mock interview slots here.',
+        text: `Welcome to the ${exampleClubName} DSA & Interview Prep channel. Share practice problems and discussion notes here.`,
         attachmentName: '',
         attachmentMeta: '',
         createdAt: serverTimestamp(),
       }
     );
 
-    leafBatch.set(doc(db, 'conversations', 'example_conv1', 'messages', 'example_dm1'), {
+    leafBatch.set(uniDoc(institutionId, 'conversations', 'example_conv1', 'messages', 'example_dm1'), {
       conversationId: 'example_conv1',
       senderUid: uid,
       senderName: adminName,
       senderAvatar: adminAvatar,
       timeLabel: '11:08 AM',
-      text: 'All 14 unit tests for the Round Robin scheduler passed! Ready to review the lab report.',
+      text: 'All unit tests passed! Ready to review the lab report.',
       createdAt: serverTimestamp(),
     });
 
-    // Sentinel doc (guarantees one-time execution)
     leafBatch.set(bootstrapRef, {
       seeded: true,
       seededBy: uid,
@@ -536,7 +696,7 @@ export async function seedOneExampleCampusData(adminUser: User): Promise<boolean
     await leafBatch.commit();
     return true;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'system/bootstrap');
+    handleFirestoreError(error, OperationType.WRITE, `universities/${institutionId}/system/bootstrap`);
   }
 }
 
@@ -555,7 +715,7 @@ export function mapProfileDoc(id: string, d: Record<string, unknown>): UserProfi
     currentYear: String(d.currentYear || '3rd Year'),
     semester: String(d.semester || 'Semester 5'),
     role: (d.role as UserProfile['role']) || 'Student',
-    subtitle: String(d.subtitle || 'B.Tech • BCET'),
+    subtitle: String(d.subtitle || 'B.Tech • Campus'),
     verified: Boolean(d.verified),
     bio: String(d.bio || ''),
     skills: Array.isArray(d.skills) ? d.skills.map(String) : [],
@@ -563,6 +723,7 @@ export function mapProfileDoc(id: string, d: Record<string, unknown>): UserProfi
     mutualConnections: 0,
     totalConnections: 0,
     connectionStatus: 'connect',
+    connectionDirection: 'none',
     projects: Array.isArray(d.projects)
       ? (d.projects as Array<{ title: string; tag: string; description: string }>)
       : [],
@@ -571,22 +732,301 @@ export function mapProfileDoc(id: string, d: Record<string, unknown>): UserProfi
   };
 }
 
-// ---- Live Subscriptions & Scoped Queries ----
+// ---- Admin Governance Subscriptions & Mutations ----
 
-export function subscribeCampusProfiles(onData: (profiles: UserProfile[]) => void) {
-  const q = query(collection(db, 'profiles'), where('visibility', '==', 'campus'), limit(60));
+export function subscribeUniversityAdminRecord(
+  institutionId: string,
+  uid: string,
+  onData: (record: AdminEntry | null) => void
+) {
   return onSnapshot(
-    q,
+    uniDoc(institutionId, 'admins', uid),
     (snap) => {
-      const items = snap.docs.map((docSnap) => mapProfileDoc(docSnap.id, docSnap.data()));
-      onData(items);
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = snap.data();
+      onData({
+        uid: String(d.uid || uid),
+        institutionId: String(d.institutionId || institutionId),
+        name: String(d.name || 'Campus Admin'),
+        email: String(d.email || ''),
+        department: String(d.department || ''),
+        designation: String(d.designation || 'Faculty'),
+        employeeId: String(d.employeeId || ''),
+        grantedBy: String(d.grantedBy || ''),
+      });
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'profiles')
+    () => onData(null)
   );
 }
 
-export function subscribeSubjects(onData: (items: SubjectItem[]) => void) {
-  const q = query(collection(db, 'subjects'), where('visibility', '==', 'campus'), limit(50));
+export function subscribeOwnAdminRequest(
+  institutionId: string,
+  uid: string,
+  onData: (record: AdminRequestRecord | null) => void
+) {
+  return onSnapshot(
+    uniDoc(institutionId, 'adminRequests', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = snap.data();
+      onData({
+        uid: String(d.uid || uid),
+        institutionId: String(d.institutionId || institutionId),
+        name: String(d.name || ''),
+        email: String(d.email || ''),
+        department: String(d.department || ''),
+        designation: String(d.designation || ''),
+        employeeId: String(d.employeeId || ''),
+        status: (d.status as AdminRequestRecord['status']) || 'pending',
+        reviewedBy: String(d.reviewedBy || ''),
+      });
+    },
+    (err) =>
+      handleFirestoreError(err, OperationType.GET, `universities/${institutionId}/adminRequests/${uid}`)
+  );
+}
+
+export function subscribeUniversityAdminRequests(
+  institutionId: string,
+  onData: (items: AdminRequestRecord[]) => void
+) {
+  const q = query(uniCol(institutionId, 'adminRequests'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            uid: String(d.uid || docSnap.id),
+            institutionId: String(d.institutionId || institutionId),
+            name: String(d.name || ''),
+            email: String(d.email || ''),
+            department: String(d.department || ''),
+            designation: String(d.designation || ''),
+            employeeId: String(d.employeeId || ''),
+            status: (d.status as AdminRequestRecord['status']) || 'pending',
+            reviewedBy: String(d.reviewedBy || ''),
+            _ts: toMillis(d.updatedAt || d.createdAt),
+          };
+        })
+        .sort((a, b) => b._ts - a._ts)
+        .map(({ _ts: _, ...rest }) => rest);
+      onData(list);
+    },
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/adminRequests`)
+  );
+}
+
+export function subscribeUniversityAdmins(
+  institutionId: string,
+  onData: (items: AdminEntry[]) => void
+) {
+  const q = query(uniCol(institutionId, 'admins'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          uid: String(d.uid || docSnap.id),
+          institutionId: String(d.institutionId || institutionId),
+          name: String(d.name || 'Faculty Admin'),
+          email: String(d.email || ''),
+          department: String(d.department || ''),
+          designation: String(d.designation || 'Faculty'),
+          employeeId: String(d.employeeId || ''),
+          grantedBy: String(d.grantedBy || ''),
+        };
+      });
+      onData(list);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/admins`)
+  );
+}
+
+export async function submitAdminOnboardingRequest(
+  institutionId: string,
+  uid: string,
+  input: {
+    name: string;
+    email: string;
+    department: string;
+    designation: string;
+    employeeId: string;
+  }
+) {
+  const reqRef = uniDoc(institutionId, 'adminRequests', uid);
+  try {
+    const existing = await getDoc(reqRef);
+    if (existing.exists()) {
+      await updateDoc(reqRef, {
+        name: clampStr(input.name, 80),
+        email: clampStr(input.email, 160),
+        department: clampStr(input.department, 100),
+        designation: clampStr(input.designation, 80),
+        employeeId: clampStr(input.employeeId, 60),
+        status: 'pending',
+        reviewedBy: '',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(reqRef, {
+        uid,
+        institutionId,
+        name: clampStr(input.name, 80),
+        email: clampStr(input.email, 160),
+        department: clampStr(input.department, 100),
+        designation: clampStr(input.designation, 80),
+        employeeId: clampStr(input.employeeId, 60),
+        status: 'pending',
+        reviewedBy: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `universities/${institutionId}/adminRequests/${uid}`
+    );
+  }
+}
+
+export async function decideAdminRequest(
+  institutionId: string,
+  reviewerUid: string,
+  req: AdminRequestRecord,
+  decision: 'approved' | 'rejected'
+) {
+  const instInfo = INSTITUTIONS.find((i) => i.id === institutionId) ?? INSTITUTIONS[0];
+  try {
+    const batch = writeBatch(db);
+    batch.update(uniDoc(institutionId, 'adminRequests', req.uid), {
+      status: decision,
+      reviewedBy: reviewerUid,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (decision === 'approved') {
+      batch.set(uniDoc(institutionId, 'admins', req.uid), {
+        uid: req.uid,
+        institutionId,
+        name: clampStr(req.name, 80),
+        email: clampStr(req.email, 160),
+        department: clampStr(req.department, 100),
+        designation: clampStr(req.designation, 80),
+        employeeId: clampStr(req.employeeId, 60),
+        grantedBy: reviewerUid,
+        createdAt: serverTimestamp(),
+      });
+
+      const profileRef = uniDoc(institutionId, 'profiles', req.uid);
+      const profileSnap = await getDoc(profileRef);
+      const deptCode = req.department.match(/\(([^)]+)\)/)?.[1] || 'CSE';
+      if (profileSnap.exists()) {
+        batch.update(profileRef, {
+          role: 'Faculty',
+          verified: true,
+          department: clampStr(req.department, 100),
+          departmentCode: clampStr(deptCode, 16),
+          program: clampStr(req.designation, 40),
+          currentYear: 'Faculty',
+          semester: 'Administration',
+          subtitle: clampStr(`${req.designation} • ${deptCode} • ${instInfo.shortName}`, 160),
+          onboarded: true,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(profileRef, {
+          uid: req.uid,
+          visibility: 'campus',
+          institutionId,
+          name: clampStr(req.name, 80),
+          initials: makeInitials(req.name),
+          avatarUrl: '',
+          department: clampStr(req.department, 100),
+          departmentCode: clampStr(deptCode, 16),
+          program: clampStr(req.designation, 40),
+          admissionYear: '2024',
+          currentYear: 'Faculty',
+          semester: 'Administration',
+          role: 'Faculty',
+          subtitle: clampStr(`${req.designation} • ${deptCode} • ${instInfo.shortName}`, 160),
+          verified: true,
+          bio: `${req.designation} in ${req.department} at ${instInfo.fullName}.`,
+          skills: ['Teaching', 'Academic Administration'],
+          clubs: [],
+          projects: [],
+          onboarded: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const notifId = makeSafeId('notif');
+      batch.set(doc(db, 'users', req.uid, 'notifications', notifId), {
+        recipientUid: req.uid,
+        icon: 'admin_panel_settings',
+        iconVariant: 'success',
+        title: `Your Teacher / Admin access for ${instInfo.shortName} was approved`,
+        meta: 'Admin Portal unlocked • Just now',
+        unread: true,
+        targetRoute: 'admin',
+        memberId: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `universities/${institutionId}/adminRequests/${req.uid}`
+    );
+  }
+}
+
+export async function revokeUniversityAdmin(institutionId: string, targetUid: string) {
+  try {
+    await deleteDoc(uniDoc(institutionId, 'admins', targetUid));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `universities/${institutionId}/admins/${targetUid}`
+    );
+  }
+}
+
+// ---- University-Isolated Live Subscriptions ----
+
+export function subscribeCampusProfiles(
+  institutionId: string,
+  onData: (profiles: UserProfile[]) => void
+) {
+  const q = query(uniCol(institutionId, 'profiles'), where('visibility', '==', 'campus'), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((docSnap) => mapProfileDoc(docSnap.id, docSnap.data())));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/profiles`)
+  );
+}
+
+export function subscribeSubjects(institutionId: string, onData: (items: SubjectItem[]) => void) {
+  const q = query(uniCol(institutionId, 'subjects'), where('visibility', '==', 'campus'), limit(50));
   return onSnapshot(
     q,
     (snap) => {
@@ -609,12 +1049,19 @@ export function subscribeSubjects(onData: (items: SubjectItem[]) => void) {
         .map(({ _ts: _, ...rest }) => rest);
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'subjects')
+    (err) => handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/subjects`)
   );
 }
 
-export function subscribeTimetableSlots(onData: (items: TimetableSlot[]) => void) {
-  const q = query(collection(db, 'timetableSlots'), where('visibility', '==', 'campus'), limit(30));
+export function subscribeTimetableSlots(
+  institutionId: string,
+  onData: (items: TimetableSlot[]) => void
+) {
+  const q = query(
+    uniCol(institutionId, 'timetableSlots'),
+    where('visibility', '==', 'campus'),
+    limit(30)
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -635,12 +1082,20 @@ export function subscribeTimetableSlots(onData: (items: TimetableSlot[]) => void
         .map(({ _ts: _, ...rest }) => rest);
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'timetableSlots')
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/timetableSlots`)
   );
 }
 
-export function subscribeAssignments(onData: (items: AssignmentItem[]) => void) {
-  const q = query(collection(db, 'assignments'), where('visibility', '==', 'campus'), limit(30));
+export function subscribeAssignments(
+  institutionId: string,
+  onData: (items: AssignmentItem[]) => void
+) {
+  const q = query(
+    uniCol(institutionId, 'assignments'),
+    where('visibility', '==', 'campus'),
+    limit(30)
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -662,12 +1117,20 @@ export function subscribeAssignments(onData: (items: AssignmentItem[]) => void) 
         .map(({ _ts: _, ...rest }) => rest);
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'assignments')
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/assignments`)
   );
 }
 
-export function subscribeAnnouncements(onData: (items: AnnouncementItem[]) => void) {
-  const q = query(collection(db, 'announcements'), where('visibility', '==', 'campus'), limit(30));
+export function subscribeAnnouncements(
+  institutionId: string,
+  onData: (items: AnnouncementItem[]) => void
+) {
+  const q = query(
+    uniCol(institutionId, 'announcements'),
+    where('visibility', '==', 'campus'),
+    limit(30)
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -689,7 +1152,8 @@ export function subscribeAnnouncements(onData: (items: AnnouncementItem[]) => vo
         .map(({ _ts: _, ...rest }) => rest);
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'announcements')
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/announcements`)
   );
 }
 
@@ -744,7 +1208,11 @@ export function subscribeUserNotifications(uid: string, onData: (items: Notifica
   );
 }
 
-export function subscribeCalendarEvents(uid: string, onData: (items: CalendarEvent[]) => void) {
+export function subscribeCalendarEvents(
+  institutionId: string,
+  uid: string,
+  onData: (items: CalendarEvent[]) => void
+) {
   let campusList: CalendarEvent[] = [];
   let personalList: CalendarEvent[] = [];
 
@@ -772,21 +1240,23 @@ export function subscribeCalendarEvents(uid: string, onData: (items: CalendarEve
   };
 
   const unsubCampus = onSnapshot(
-    query(collection(db, 'calendarEvents'), where('scope', '==', 'campus'), limit(50)),
+    query(uniCol(institutionId, 'calendarEvents'), where('scope', '==', 'campus'), limit(50)),
     (snap) => {
       campusList = snap.docs.map(mapEv);
       emit();
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'calendarEvents')
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/calendarEvents`)
   );
 
   const unsubPersonal = onSnapshot(
-    query(collection(db, 'calendarEvents'), where('ownerUid', '==', uid), limit(50)),
+    query(uniCol(institutionId, 'calendarEvents'), where('ownerUid', '==', uid), limit(50)),
     (snap) => {
       personalList = snap.docs.map(mapEv);
       emit();
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'calendarEvents')
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/calendarEvents`)
   );
 
   return () => {
@@ -796,6 +1266,7 @@ export function subscribeCalendarEvents(uid: string, onData: (items: CalendarEve
 }
 
 export function subscribeResources(
+  institutionId: string,
   uid: string,
   isAdmin: boolean,
   onData: (items: ResourceItem[]) => void
@@ -823,7 +1294,7 @@ export function subscribeResources(
 
   if (isAdmin) {
     return onSnapshot(
-      query(collection(db, 'resources'), limit(80)),
+      query(uniCol(institutionId, 'resources'), limit(80)),
       (snap) => {
         const list = snap.docs
           .map(mapRes)
@@ -831,7 +1302,8 @@ export function subscribeResources(
           .map(({ _ts: _, ...rest }) => rest);
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'resources')
+      (err) =>
+        handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/resources`)
     );
   }
 
@@ -850,21 +1322,23 @@ export function subscribeResources(
   };
 
   const unsubPub = onSnapshot(
-    query(collection(db, 'resources'), where('status', 'in', ['approved', 'published']), limit(60)),
+    query(uniCol(institutionId, 'resources'), where('status', 'in', ['approved', 'published']), limit(60)),
     (snap) => {
       publicRes = snap.docs.map(mapRes);
       emit();
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'resources')
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/resources`)
   );
 
   const unsubMine = onSnapshot(
-    query(collection(db, 'resources'), where('uploaderUid', '==', uid), limit(30)),
+    query(uniCol(institutionId, 'resources'), where('uploaderUid', '==', uid), limit(30)),
     (snap) => {
       myRes = snap.docs.map(mapRes);
       emit();
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'resources')
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/resources`)
   );
 
   return () => {
@@ -874,10 +1348,11 @@ export function subscribeResources(
 }
 
 export function subscribeClubs(
+  institutionId: string,
   uid: string,
   onData: (items: ClubItem[]) => void
 ) {
-  const q = query(collection(db, 'clubs'), where('visibility', '==', 'campus'), limit(40));
+  const q = query(uniCol(institutionId, 'clubs'), where('visibility', '==', 'campus'), limit(40));
   return onSnapshot(
     q,
     async (snap) => {
@@ -900,13 +1375,14 @@ export function subscribeClubs(
         })
         .sort((a, b) => b._ts - a._ts);
 
-      // Check current user's membership doc per club (bounded <= 40, usually 1-5 clubs)
       const enriched: ClubItem[] = await Promise.all(
         clubsRaw.map(async ({ _ts: _, ...club }) => {
           let isJoined = club.managerUid === uid;
           if (!isJoined) {
             try {
-              const memberSnap = await getDoc(doc(db, 'clubs', club.id, 'members', uid));
+              const memberSnap = await getDoc(
+                uniDoc(institutionId, 'clubs', club.id, 'members', uid)
+              );
               isJoined = memberSnap.exists();
             } catch {
               isJoined = false;
@@ -920,13 +1396,55 @@ export function subscribeClubs(
       );
       onData(enriched);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'clubs')
+    (err) => handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/clubs`)
   );
 }
 
-export function subscribeClubSubGroups(clubId: string, onData: (items: ClubSubGroup[]) => void) {
+export function subscribeClubAnnouncements(
+  institutionId: string,
+  clubId: string,
+  onData: (items: ClubAnnouncement[]) => void
+) {
   const q = query(
-    collection(db, 'clubs', clubId, 'subgroups'),
+    uniCol(institutionId, 'clubs', clubId, 'announcements'),
+    orderBy('createdAt', 'desc'),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            clubId,
+            title: String(d.title || 'Announcement'),
+            body: String(d.body || ''),
+            authorUid: String(d.authorUid || ''),
+            authorName: String(d.authorName || 'Student Manager'),
+            authorRole: (d.authorRole as ClubAnnouncement['authorRole']) || 'Student Manager',
+            time: String(d.timeLabel || 'Just now'),
+          };
+        })
+      );
+    },
+    (err) =>
+      handleFirestoreError(
+        err,
+        OperationType.LIST,
+        `universities/${institutionId}/clubs/${clubId}/announcements`
+      )
+  );
+}
+
+export function subscribeClubSubGroups(
+  institutionId: string,
+  clubId: string,
+  onData: (items: ClubSubGroup[]) => void
+) {
+  const q = query(
+    uniCol(institutionId, 'clubs', clubId, 'subgroups'),
     orderBy('createdAt', 'asc'),
     limit(40)
   );
@@ -948,18 +1466,24 @@ export function subscribeClubSubGroups(clubId: string, onData: (items: ClubSubGr
         })
       );
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, `clubs/${clubId}/subgroups`)
+    (err) =>
+      handleFirestoreError(
+        err,
+        OperationType.LIST,
+        `universities/${institutionId}/clubs/${clubId}/subgroups`
+      )
   );
 }
 
 export function subscribeClubMessages(
+  institutionId: string,
   clubId: string,
   groupId: string,
   currentUid: string,
   onData: (items: ClubMessage[]) => void
 ) {
   const q = query(
-    collection(db, 'clubs', clubId, 'subgroups', groupId, 'messages'),
+    uniCol(institutionId, 'clubs', clubId, 'subgroups', groupId, 'messages'),
     orderBy('createdAt', 'asc'),
     limit(100)
   );
@@ -987,13 +1511,21 @@ export function subscribeClubMessages(
       );
     },
     (err) =>
-      handleFirestoreError(err, OperationType.LIST, `clubs/${clubId}/subgroups/${groupId}/messages`)
+      handleFirestoreError(
+        err,
+        OperationType.LIST,
+        `universities/${institutionId}/clubs/${clubId}/subgroups/${groupId}/messages`
+      )
   );
 }
 
-export function subscribeConnections(uid: string, onData: (items: ConnectionRecord[]) => void) {
+export function subscribeConnections(
+  institutionId: string,
+  uid: string,
+  onData: (items: ConnectionRecord[]) => void
+) {
   const q = query(
-    collection(db, 'connections'),
+    uniCol(institutionId, 'connections'),
     where('participantUids', 'array-contains', uid),
     limit(60)
   );
@@ -1013,13 +1545,18 @@ export function subscribeConnections(uid: string, onData: (items: ConnectionReco
         })
       );
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'connections')
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/connections`)
   );
 }
 
-export function subscribeConversations(uid: string, onData: (items: ConversationItem[]) => void) {
+export function subscribeConversations(
+  institutionId: string,
+  uid: string,
+  onData: (items: ConversationItem[]) => void
+) {
   const q = query(
-    collection(db, 'conversations'),
+    uniCol(institutionId, 'conversations'),
     where('participantUids', 'array-contains', uid),
     limit(40)
   );
@@ -1039,6 +1576,7 @@ export function subscribeConversations(uid: string, onData: (items: Conversation
             lastTime: String(d.lastTime || ''),
             unread: 0,
             isGroup: Boolean(d.isGroup),
+            connectionPairId: d.connectionPairId ? String(d.connectionPairId) : undefined,
             members: Array.isArray(d.memberSummaries)
               ? (d.memberSummaries as ConversationItem['members'])
               : [],
@@ -1053,17 +1591,19 @@ export function subscribeConversations(uid: string, onData: (items: Conversation
         .map(({ _ts: _, ...rest }) => rest);
       onData(list);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'conversations')
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/conversations`)
   );
 }
 
 export function subscribeDirectMessages(
+  institutionId: string,
   conversationId: string,
   currentUid: string,
   onData: (items: DirectMessage[]) => void
 ) {
   const q = query(
-    collection(db, 'conversations', conversationId, 'messages'),
+    uniCol(institutionId, 'conversations', conversationId, 'messages'),
     orderBy('createdAt', 'asc'),
     limit(100)
   );
@@ -1086,16 +1626,25 @@ export function subscribeDirectMessages(
       );
     },
     (err) =>
-      handleFirestoreError(err, OperationType.LIST, `conversations/${conversationId}/messages`)
+      handleFirestoreError(
+        err,
+        OperationType.LIST,
+        `universities/${institutionId}/conversations/${conversationId}/messages`
+      )
   );
 }
 
 export function subscribeOpportunities(
+  institutionId: string,
   savedIds: string[],
   onData: (items: OpportunityItem[]) => void
 ) {
   const savedSet = new Set(savedIds);
-  const q = query(collection(db, 'opportunities'), where('visibility', '==', 'campus'), limit(50));
+  const q = query(
+    uniCol(institutionId, 'opportunities'),
+    where('visibility', '==', 'campus'),
+    limit(50)
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -1121,18 +1670,20 @@ export function subscribeOpportunities(
         .map(({ _ts: _, ...rest }) => rest);
       onData(list);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'opportunities')
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/opportunities`)
   );
 }
 
 export function subscribeVerifications(
+  institutionId: string,
   uid: string,
   isAdmin: boolean,
   onData: (items: VerificationRecord[]) => void
 ) {
   const q = isAdmin
-    ? query(collection(db, 'verifications'), limit(50))
-    : query(collection(db, 'verifications'), where('studentUid', '==', uid), limit(10));
+    ? query(uniCol(institutionId, 'verifications'), limit(50))
+    : query(uniCol(institutionId, 'verifications'), where('studentUid', '==', uid), limit(10));
   return onSnapshot(
     q,
     (snap) => {
@@ -1153,16 +1704,17 @@ export function subscribeVerifications(
         .map(({ _ts: _, ...rest }) => rest);
       onData(list);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'verifications')
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/verifications`)
   );
 }
 
 // ---- Role-Protected CRUD Mutations ----
 
 export async function updateOwnProfile(
+  institutionId: string,
   uid: string,
   updates: Partial<{
-    institutionId: string;
     name: string;
     department: string;
     departmentCode: string;
@@ -1170,7 +1722,6 @@ export async function updateOwnProfile(
     admissionYear: string;
     currentYear: string;
     semester: string;
-    role: 'Student' | 'Faculty' | 'Alumni';
     subtitle: string;
     bio: string;
     skills: string[];
@@ -1180,7 +1731,6 @@ export async function updateOwnProfile(
   }>
 ) {
   const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
-  if (updates.institutionId !== undefined) payload.institutionId = clampStr(updates.institutionId, 40, 'bcet');
   if (updates.name !== undefined) {
     const cleanName = clampStr(updates.name, 80, 'Campus Member');
     payload.name = cleanName;
@@ -1192,7 +1742,6 @@ export async function updateOwnProfile(
   if (updates.admissionYear !== undefined) payload.admissionYear = clampStr(updates.admissionYear, 12);
   if (updates.currentYear !== undefined) payload.currentYear = clampStr(updates.currentYear, 30);
   if (updates.semester !== undefined) payload.semester = clampStr(updates.semester, 40);
-  if (updates.role !== undefined) payload.role = updates.role;
   if (updates.subtitle !== undefined) payload.subtitle = clampStr(updates.subtitle, 160);
   if (updates.bio !== undefined) payload.bio = clampStr(updates.bio, 600);
   if (updates.skills !== undefined) {
@@ -1211,9 +1760,9 @@ export async function updateOwnProfile(
   if (updates.onboarded !== undefined) payload.onboarded = Boolean(updates.onboarded);
 
   try {
-    await updateDoc(doc(db, 'profiles', uid), payload);
+    await updateDoc(uniDoc(institutionId, 'profiles', uid), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `profiles/${uid}`);
+    handleFirestoreError(error, OperationType.UPDATE, `universities/${institutionId}/profiles/${uid}`);
   }
 }
 
@@ -1222,7 +1771,9 @@ export async function updatePrivateSettings(
   updates: Partial<Omit<PrivateAccountSettings, 'uid'>>
 ) {
   const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
-  if (updates.institutionId !== undefined) payload.institutionId = clampStr(updates.institutionId, 40, 'bcet');
+  if (updates.institutionId !== undefined) payload.institutionId = updates.institutionId === 'nitd' ? 'nitd' : 'bcet';
+  if (updates.institutionLocked !== undefined) payload.institutionLocked = Boolean(updates.institutionLocked);
+  if (updates.accountType !== undefined) payload.accountType = updates.accountType;
   if (updates.themeMode !== undefined) payload.themeMode = updates.themeMode;
   if (updates.autoDarkAfter8pm !== undefined) payload.autoDarkAfter8pm = Boolean(updates.autoDarkAfter8pm);
   if (updates.showProfileInDirectory !== undefined)
@@ -1241,7 +1792,7 @@ export async function updatePrivateSettings(
   }
 }
 
-// Tasks (Student Personal CRUD)
+// Personal Tasks
 export async function addUserTask(uid: string, label: string) {
   const id = makeSafeId('task');
   try {
@@ -1284,8 +1835,9 @@ export async function deleteUserTask(uid: string, taskId: string) {
   }
 }
 
-// Subjects / Timetable / Assignments / Announcements (Admin CRUD)
+// Subjects / Timetable / Assignments / Campus Announcements (Admin CRUD)
 export async function saveSubject(
+  institutionId: string,
   adminUid: string,
   input: Omit<SubjectItem, 'id'>,
   existingId?: string
@@ -1293,7 +1845,7 @@ export async function saveSubject(
   const id = existingId || makeSafeId('sub');
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'subjects', id), {
+      await updateDoc(uniDoc(institutionId, 'subjects', id), {
         code: clampStr(input.code, 20),
         name: clampStr(input.name, 100),
         instructor: clampStr(input.instructor, 80),
@@ -1304,7 +1856,7 @@ export async function saveSubject(
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(doc(db, 'subjects', id), {
+      await setDoc(uniDoc(institutionId, 'subjects', id), {
         visibility: 'campus',
         code: clampStr(input.code, 20),
         name: clampStr(input.name, 100),
@@ -1319,19 +1871,24 @@ export async function saveSubject(
       });
     }
   } catch (error) {
-    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `subjects/${id}`);
+    handleFirestoreError(
+      error,
+      existingId ? OperationType.UPDATE : OperationType.CREATE,
+      `universities/${institutionId}/subjects/${id}`
+    );
   }
 }
 
-export async function deleteSubject(id: string) {
+export async function deleteSubject(institutionId: string, id: string) {
   try {
-    await deleteDoc(doc(db, 'subjects', id));
+    await deleteDoc(uniDoc(institutionId, 'subjects', id));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `subjects/${id}`);
+    handleFirestoreError(error, OperationType.DELETE, `universities/${institutionId}/subjects/${id}`);
   }
 }
 
 export async function saveTimetableSlot(
+  institutionId: string,
   adminUid: string,
   input: Omit<TimetableSlot, 'id'>,
   existingId?: string
@@ -1339,7 +1896,7 @@ export async function saveTimetableSlot(
   const id = existingId || makeSafeId('tt');
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'timetableSlots', id), {
+      await updateDoc(uniDoc(institutionId, 'timetableSlots', id), {
         time: clampStr(input.time, 40),
         code: clampStr(input.code, 20),
         title: clampStr(input.title, 120),
@@ -1348,7 +1905,7 @@ export async function saveTimetableSlot(
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(doc(db, 'timetableSlots', id), {
+      await setDoc(uniDoc(institutionId, 'timetableSlots', id), {
         visibility: 'campus',
         time: clampStr(input.time, 40),
         code: clampStr(input.code, 20),
@@ -1361,19 +1918,28 @@ export async function saveTimetableSlot(
       });
     }
   } catch (error) {
-    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `timetableSlots/${id}`);
+    handleFirestoreError(
+      error,
+      existingId ? OperationType.UPDATE : OperationType.CREATE,
+      `universities/${institutionId}/timetableSlots/${id}`
+    );
   }
 }
 
-export async function deleteTimetableSlot(id: string) {
+export async function deleteTimetableSlot(institutionId: string, id: string) {
   try {
-    await deleteDoc(doc(db, 'timetableSlots', id));
+    await deleteDoc(uniDoc(institutionId, 'timetableSlots', id));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `timetableSlots/${id}`);
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `universities/${institutionId}/timetableSlots/${id}`
+    );
   }
 }
 
 export async function saveAssignment(
+  institutionId: string,
   adminUid: string,
   input: Omit<AssignmentItem, 'id'>,
   existingId?: string
@@ -1381,7 +1947,7 @@ export async function saveAssignment(
   const id = existingId || makeSafeId('asg');
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'assignments', id), {
+      await updateDoc(uniDoc(institutionId, 'assignments', id), {
         title: clampStr(input.title, 140),
         course: clampStr(input.course, 140),
         dueLabel: clampStr(input.dueLabel, 40),
@@ -1391,7 +1957,7 @@ export async function saveAssignment(
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(doc(db, 'assignments', id), {
+      await setDoc(uniDoc(institutionId, 'assignments', id), {
         visibility: 'campus',
         title: clampStr(input.title, 140),
         course: clampStr(input.course, 140),
@@ -1405,38 +1971,47 @@ export async function saveAssignment(
       });
     }
   } catch (error) {
-    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `assignments/${id}`);
+    handleFirestoreError(
+      error,
+      existingId ? OperationType.UPDATE : OperationType.CREATE,
+      `universities/${institutionId}/assignments/${id}`
+    );
   }
 }
 
-export async function deleteAssignment(id: string) {
+export async function deleteAssignment(institutionId: string, id: string) {
   try {
-    await deleteDoc(doc(db, 'assignments', id));
+    await deleteDoc(uniDoc(institutionId, 'assignments', id));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `assignments/${id}`);
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `universities/${institutionId}/assignments/${id}`
+    );
   }
 }
 
 export async function saveAnnouncement(
+  institutionId: string,
   adminUid: string,
-  authorName: string,
+  adminName: string,
   input: { category: string; variant: 'soft-blue' | 'tertiary'; title: string; body: string },
   existingId?: string
 ) {
   const id = existingId || makeSafeId('ann');
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'announcements', id), {
+      await updateDoc(uniDoc(institutionId, 'announcements', id), {
         category: clampStr(input.category, 40),
         variant: input.variant,
-        timeLabel: 'Updated today',
+        timeLabel: 'Updated',
         title: clampStr(input.title, 140),
         body: clampStr(input.body, 600),
-        authorName: clampStr(authorName, 80),
+        authorName: clampStr(adminName, 80),
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(doc(db, 'announcements', id), {
+      await setDoc(uniDoc(institutionId, 'announcements', id), {
         visibility: 'campus',
         category: clampStr(input.category, 40),
         variant: input.variant,
@@ -1444,46 +2019,56 @@ export async function saveAnnouncement(
         title: clampStr(input.title, 140),
         body: clampStr(input.body, 600),
         authorUid: adminUid,
-        authorName: clampStr(authorName, 80),
+        authorName: clampStr(adminName, 80),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
   } catch (error) {
-    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `announcements/${id}`);
+    handleFirestoreError(
+      error,
+      existingId ? OperationType.UPDATE : OperationType.CREATE,
+      `universities/${institutionId}/announcements/${id}`
+    );
   }
 }
 
-export async function deleteAnnouncement(id: string) {
+export async function deleteAnnouncement(institutionId: string, id: string) {
   try {
-    await deleteDoc(doc(db, 'announcements', id));
+    await deleteDoc(uniDoc(institutionId, 'announcements', id));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `announcements/${id}`);
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `universities/${institutionId}/announcements/${id}`
+    );
   }
 }
 
-// Calendar Events (Personal or Campus CRUD)
+// Calendar Events
 export async function saveCalendarEvent(
+  institutionId: string,
   uid: string,
   isAdmin: boolean,
   input: Omit<CalendarEvent, 'id' | 'ownerUid'>,
   existingId?: string
 ) {
   const id = existingId || makeSafeId('ev');
-  const scope = isAdmin && input.scope === 'campus' ? 'campus' : 'personal';
+  const scope: 'campus' | 'personal' = isAdmin && input.scope === 'campus' ? 'campus' : 'personal';
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'calendarEvents', id), {
+      await updateDoc(uniDoc(institutionId, 'calendarEvents', id), {
         dayKey: input.dayKey,
         dayNumber: input.dayNumber,
         category: input.category,
         time: clampStr(input.time, 30),
         title: clampStr(input.title, 120),
         location: clampStr(input.location || '', 120),
+        ...(isAdmin ? { scope } : {}),
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(doc(db, 'calendarEvents', id), {
+      await setDoc(uniDoc(institutionId, 'calendarEvents', id), {
         ownerUid: uid,
         scope,
         dayKey: input.dayKey,
@@ -1497,57 +2082,65 @@ export async function saveCalendarEvent(
       });
     }
   } catch (error) {
-    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `calendarEvents/${id}`);
+    handleFirestoreError(
+      error,
+      existingId ? OperationType.UPDATE : OperationType.CREATE,
+      `universities/${institutionId}/calendarEvents/${id}`
+    );
   }
 }
 
-export async function deleteCalendarEvent(id: string) {
+export async function deleteCalendarEvent(institutionId: string, id: string) {
   try {
-    await deleteDoc(doc(db, 'calendarEvents', id));
+    await deleteDoc(uniDoc(institutionId, 'calendarEvents', id));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `calendarEvents/${id}`);
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `universities/${institutionId}/calendarEvents/${id}`
+    );
   }
 }
 
-// Resources & Moderation Queue
+// Resources
 export async function saveResource(
+  institutionId: string,
   uid: string,
   uploaderName: string,
   isAdmin: boolean,
-  input: Omit<ResourceItem, 'id' | 'uploaderUid' | 'uploaderName' | 'status'>,
+  input: Omit<ResourceItem, 'id' | 'status' | 'uploaderUid' | 'uploaderName'>,
   opts?: { existingId?: string; publishDirect?: boolean }
 ) {
   const id = opts?.existingId || makeSafeId('res');
   const publishDirect = isAdmin && Boolean(opts?.publishDirect);
+  const status = publishDirect ? 'published' : 'pending';
+  const statusLabel = publishDirect ? 'Admin Published' : 'Pending review';
+  const statusVariant = publishDirect ? 'navy' : 'warning';
+
   try {
     if (opts?.existingId) {
-      const updatePayload: Record<string, unknown> = {
+      await updateDoc(uniDoc(institutionId, 'resources', id), {
         title: clampStr(input.title, 160),
         meta: clampStr(input.meta, 200),
         year: input.year,
         type: input.type,
         badgeType: clampStr(input.badgeType, 40),
-        icon: clampStr(input.icon, 40),
+        icon: clampStr(input.icon || 'description', 40),
         courseCode: clampStr(input.courseCode, 24),
         summary: clampStr(input.summary, 600),
         updatedAt: serverTimestamp(),
-      };
-      if (isAdmin) {
-        updatePayload.statusLabel = clampStr(input.statusLabel, 40);
-        updatePayload.statusVariant = input.statusVariant;
-      }
-      await updateDoc(doc(db, 'resources', id), updatePayload);
+      });
     } else {
-      await setDoc(doc(db, 'resources', id), {
+      await setDoc(uniDoc(institutionId, 'resources', id), {
         title: clampStr(input.title, 160),
         meta: clampStr(input.meta, 200),
         year: input.year,
         type: input.type,
         badgeType: clampStr(input.badgeType, 40),
-        status: publishDirect ? 'published' : 'pending',
-        statusLabel: publishDirect ? 'Admin Published' : 'Pending review',
-        statusVariant: publishDirect ? 'navy' : 'warning',
-        icon: clampStr(input.icon, 40),
+        status,
+        statusLabel,
+        statusVariant,
+        icon: clampStr(input.icon || 'description', 40),
         courseCode: clampStr(input.courseCode, 24),
         summary: clampStr(input.summary, 600),
         uploaderUid: uid,
@@ -1557,19 +2150,24 @@ export async function saveResource(
       });
     }
   } catch (error) {
-    handleFirestoreError(error, opts?.existingId ? OperationType.UPDATE : OperationType.CREATE, `resources/${id}`);
+    handleFirestoreError(
+      error,
+      opts?.existingId ? OperationType.UPDATE : OperationType.CREATE,
+      `universities/${institutionId}/resources/${id}`
+    );
   }
 }
 
 export async function approveOrRejectResource(
+  institutionId: string,
   resourceId: string,
   decision: 'approved' | 'rejected',
   uploaderUid?: string,
-  title?: string
+  resourceTitle?: string
 ) {
   try {
     const batch = writeBatch(db);
-    batch.update(doc(db, 'resources', resourceId), {
+    batch.update(uniDoc(institutionId, 'resources', resourceId), {
       status: decision,
       statusLabel: decision === 'approved' ? 'Approved' : 'Rejected',
       statusVariant: decision === 'approved' ? 'success' : 'warning',
@@ -1579,13 +2177,13 @@ export async function approveOrRejectResource(
       const notifId = makeSafeId('notif');
       batch.set(doc(db, 'users', uploaderUid, 'notifications', notifId), {
         recipientUid: uploaderUid,
-        icon: decision === 'approved' ? 'verified' : 'info',
+        icon: decision === 'approved' ? 'check_circle' : 'info',
         iconVariant: decision === 'approved' ? 'success' : 'primary',
         title:
           decision === 'approved'
-            ? `Your upload "${clampStr(title || 'Resource', 80)}" was approved`
-            : `Your upload "${clampStr(title || 'Resource', 80)}" needs revision`,
-        meta: 'Resource Moderation • Just now',
+            ? `Your resource "${clampStr(resourceTitle || 'Upload', 80)}" was approved`
+            : `Your resource "${clampStr(resourceTitle || 'Upload', 80)}" was not approved`,
+        meta: 'Moderation update • Just now',
         unread: true,
         targetRoute: 'resources',
         memberId: '',
@@ -1595,20 +2193,29 @@ export async function approveOrRejectResource(
     }
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `resources/${resourceId}`);
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `universities/${institutionId}/resources/${resourceId}`
+    );
   }
 }
 
-export async function deleteResource(id: string) {
+export async function deleteResource(institutionId: string, id: string) {
   try {
-    await deleteDoc(doc(db, 'resources', id));
+    await deleteDoc(uniDoc(institutionId, 'resources', id));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `resources/${id}`);
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `universities/${institutionId}/resources/${id}`
+    );
   }
 }
 
-// Clubs, Memberships, Sub-Groups, Messages
+// Clubs, Official Club Announcements & Sub-groups
 export async function createClubByAdmin(
+  institutionId: string,
   adminUid: string,
   input: {
     name: string;
@@ -1622,8 +2229,7 @@ export async function createClubByAdmin(
   const clubId = makeSafeId('club');
   const managerUid = clampStr(input.managerUid || adminUid, 128);
   try {
-    // Commit parent club document first so child subcollection rules checking exists(club) succeed
-    await setDoc(doc(db, 'clubs', clubId), {
+    await setDoc(uniDoc(institutionId, 'clubs', clubId), {
       visibility: 'campus',
       name: clampStr(input.name, 80),
       icon: clampStr(input.icon || 'groups', 40),
@@ -1640,17 +2246,17 @@ export async function createClubByAdmin(
     });
 
     const childBatch = writeBatch(db);
-    childBatch.set(doc(db, 'clubs', clubId, 'members', managerUid), {
+    childBatch.set(uniDoc(institutionId, 'clubs', clubId, 'members', managerUid), {
       uid: managerUid,
       clubId,
       name: clampStr(input.leadManager, 80),
       role: 'manager',
       joinedAt: serverTimestamp(),
     });
-    childBatch.set(doc(db, 'clubs', clubId, 'subgroups', makeSafeId('grp')), {
+    childBatch.set(uniDoc(institutionId, 'clubs', clubId, 'subgroups', makeSafeId('grp')), {
       clubId,
       initials: 'GN',
-      name: 'General Announcements',
+      name: 'General Discussion',
       preview: `Welcome to ${clampStr(input.name, 60)}`,
       memberCount: 1,
       membersSummary: `1 member • ${clampStr(input.leadManager, 60)}`,
@@ -1658,18 +2264,34 @@ export async function createClubByAdmin(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    childBatch.set(uniDoc(institutionId, 'clubs', clubId, 'announcements', makeSafeId('cann')), {
+      clubId,
+      title: `Welcome to ${clampStr(input.name, 80)}`,
+      body: clampStr(input.description, 500),
+      authorUid: adminUid,
+      authorName: clampStr(input.leadManager, 80),
+      authorRole: 'Campus Admin',
+      timeLabel: 'Just now',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
     await childBatch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `clubs/${clubId}`);
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `universities/${institutionId}/clubs/${clubId}`
+    );
   }
 }
 
 export async function updateClubDetails(
+  institutionId: string,
   clubId: string,
   updates: { name: string; category: string; description: string; icon?: string; meta?: string }
 ) {
   try {
-    await updateDoc(doc(db, 'clubs', clubId), {
+    await updateDoc(uniDoc(institutionId, 'clubs', clubId), {
       name: clampStr(updates.name, 80),
       category: clampStr(updates.category, 50),
       description: clampStr(updates.description, 400),
@@ -1678,49 +2300,129 @@ export async function updateClubDetails(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `clubs/${clubId}`);
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `universities/${institutionId}/clubs/${clubId}`
+    );
   }
 }
 
 export async function updateClubManagerByAdmin(
+  institutionId: string,
   clubId: string,
   leadManager: string,
   managerUid: string
 ) {
+  const cleanManagerUid = clampStr(managerUid, 128);
+  const cleanLead = clampStr(leadManager, 80);
   try {
-    await updateDoc(doc(db, 'clubs', clubId), {
-      leadManager: clampStr(leadManager, 80),
-      managerUid: clampStr(managerUid, 128),
+    await updateDoc(uniDoc(institutionId, 'clubs', clubId), {
+      leadManager: cleanLead,
+      managerUid: cleanManagerUid,
       updatedAt: serverTimestamp(),
     });
+    // Ensure the delegated Student Manager has a manager membership doc too
+    const memberRef = uniDoc(institutionId, 'clubs', clubId, 'members', cleanManagerUid);
+    const memberSnap = await getDoc(memberRef);
+    if (memberSnap.exists()) {
+      await updateDoc(memberRef, { role: 'manager', name: cleanLead });
+    } else {
+      await setDoc(memberRef, {
+        uid: cleanManagerUid,
+        clubId,
+        name: cleanLead,
+        role: 'manager',
+        joinedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `clubs/${clubId}`);
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `universities/${institutionId}/clubs/${clubId}`
+    );
   }
 }
 
-export async function joinClubAtomic(club: ClubItem, uid: string, memberName: string) {
+export async function createClubAnnouncement(
+  institutionId: string,
+  clubId: string,
+  author: { uid: string; name: string; role: 'Student Manager' | 'Campus Admin' },
+  input: { title: string; body: string }
+) {
+  const id = makeSafeId('cann');
+  const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  try {
+    await setDoc(uniDoc(institutionId, 'clubs', clubId, 'announcements', id), {
+      clubId,
+      title: clampStr(input.title, 140),
+      body: clampStr(input.body, 2000),
+      authorUid: author.uid,
+      authorName: clampStr(author.name, 80),
+      authorRole: author.role,
+      timeLabel,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `universities/${institutionId}/clubs/${clubId}/announcements/${id}`
+    );
+  }
+}
+
+export async function deleteClubAnnouncement(
+  institutionId: string,
+  clubId: string,
+  announcementId: string
+) {
+  try {
+    await deleteDoc(uniDoc(institutionId, 'clubs', clubId, 'announcements', announcementId));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `universities/${institutionId}/clubs/${clubId}/announcements/${announcementId}`
+    );
+  }
+}
+
+export async function joinClubAtomic(
+  institutionId: string,
+  club: ClubItem,
+  uid: string,
+  memberName: string
+) {
   try {
     const batch = writeBatch(db);
     const nextCount = club.memberCount + 1;
-    batch.set(doc(db, 'clubs', club.id, 'members', uid), {
+    batch.set(uniDoc(institutionId, 'clubs', club.id, 'members', uid), {
       uid,
       clubId: club.id,
       name: clampStr(memberName, 80),
       role: 'member',
       joinedAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'clubs', club.id), {
+    batch.update(uniDoc(institutionId, 'clubs', club.id), {
       memberCount: nextCount,
       meta: `${nextCount} member${nextCount === 1 ? '' : 's'} • ${club.groupCount} group${club.groupCount === 1 ? '' : 's'}`,
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `clubs/${club.id}/members/${uid}`);
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `universities/${institutionId}/clubs/${club.id}/members/${uid}`
+    );
   }
 }
 
 export async function createClubSubGroup(
+  institutionId: string,
   club: ClubItem,
   creatorUid: string,
   creatorName: string,
@@ -1730,7 +2432,7 @@ export async function createClubSubGroup(
   const initials = makeInitials(groupName);
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'clubs', club.id, 'subgroups', groupId), {
+    batch.set(uniDoc(institutionId, 'clubs', club.id, 'subgroups', groupId), {
       clubId: club.id,
       initials,
       name: clampStr(groupName, 80),
@@ -1741,18 +2443,23 @@ export async function createClubSubGroup(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'clubs', club.id), {
+    batch.update(uniDoc(institutionId, 'clubs', club.id), {
       groupCount: club.groupCount + 1,
       meta: `${club.memberCount} member${club.memberCount === 1 ? '' : 's'} • ${club.groupCount + 1} groups`,
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `clubs/${club.id}/subgroups/${groupId}`);
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `universities/${institutionId}/clubs/${club.id}/subgroups/${groupId}`
+    );
   }
 }
 
 export async function sendClubGroupMessage(
+  institutionId: string,
   clubId: string,
   groupId: string,
   sender: { uid: string; name: string; meta: string; avatarUrl?: string },
@@ -1763,7 +2470,7 @@ export async function sendClubGroupMessage(
   const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'clubs', clubId, 'subgroups', groupId, 'messages', msgId), {
+    batch.set(uniDoc(institutionId, 'clubs', clubId, 'subgroups', groupId, 'messages', msgId), {
       clubId,
       groupId,
       senderUid: sender.uid,
@@ -1776,7 +2483,7 @@ export async function sendClubGroupMessage(
       attachmentMeta: '',
       createdAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'clubs', clubId, 'subgroups', groupId), {
+    batch.update(uniDoc(institutionId, 'clubs', clubId, 'subgroups', groupId), {
       preview: clampStr(`${sender.name}: ${cleanText}`, 160),
       updatedAt: serverTimestamp(),
     });
@@ -1785,49 +2492,75 @@ export async function sendClubGroupMessage(
     handleFirestoreError(
       error,
       OperationType.CREATE,
-      `clubs/${clubId}/subgroups/${groupId}/messages/${msgId}`
+      `universities/${institutionId}/clubs/${clubId}/subgroups/${groupId}/messages/${msgId}`
     );
   }
 }
 
-// Connections
-export async function togglePeerConnection(
-  currentUid: string,
-  targetUid: string,
-  existingConn?: ConnectionRecord
+// ---- Directional Peer Connections (Deterministic Pair IDs) ----
+
+export async function sendConnectionRequest(
+  institutionId: string,
+  fromUid: string,
+  toUid: string
 ) {
+  const pairId = makeConnectionPairId(fromUid, toUid);
   try {
-    if (!existingConn) {
-      const id = makeSafeId('conn');
-      await setDoc(doc(db, 'connections', id), {
-        fromUid: currentUid,
-        toUid: targetUid,
-        participantUids: [currentUid, targetUid],
-        status: 'pending',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else if (existingConn.status === 'pending' && existingConn.toUid === currentUid) {
-      await updateDoc(doc(db, 'connections', existingConn.id), {
-        status: 'connected',
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await deleteDoc(doc(db, 'connections', existingConn.id));
-    }
+    await setDoc(uniDoc(institutionId, 'connections', pairId), {
+      fromUid,
+      toUid,
+      participantUids: [fromUid, toUid],
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'connections');
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `universities/${institutionId}/connections/${pairId}`
+    );
   }
 }
 
-// Direct Messages & Conversations
+export async function acceptConnectionRequest(institutionId: string, pairId: string) {
+  try {
+    await updateDoc(uniDoc(institutionId, 'connections', pairId), {
+      status: 'connected',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `universities/${institutionId}/connections/${pairId}`
+    );
+  }
+}
+
+export async function removeConnection(institutionId: string, pairId: string) {
+  try {
+    await deleteDoc(uniDoc(institutionId, 'connections', pairId));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `universities/${institutionId}/connections/${pairId}`
+    );
+  }
+}
+
+// ---- Connection-Gated Direct Messages & Conversations ----
+
 export async function startDirectConversation(
+  institutionId: string,
   currentUser: UserProfile,
   targetMember: UserProfile
 ): Promise<string> {
   const convId = makeSafeId('conv');
+  const pairId = makeConnectionPairId(currentUser.id, targetMember.id);
   try {
-    await setDoc(doc(db, 'conversations', convId), {
+    await setDoc(uniDoc(institutionId, 'conversations', convId), {
       name: clampStr(targetMember.name, 100),
       initials: clampStr(targetMember.initials, 4),
       avatarUrl: clampStr(targetMember.avatarUrl || '', 500),
@@ -1835,6 +2568,7 @@ export async function startDirectConversation(
       lastMessage: 'Started a new conversation',
       lastTime: 'Just now',
       isGroup: false,
+      connectionPairId: pairId,
       participantUids: [currentUser.id, targetMember.id],
       memberSummaries: [
         {
@@ -1855,11 +2589,16 @@ export async function startDirectConversation(
     });
     return convId;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `conversations/${convId}`);
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `universities/${institutionId}/conversations/${convId}`
+    );
   }
 }
 
 export async function sendDirectMessage(
+  institutionId: string,
   conversationId: string,
   sender: { uid: string; name: string; avatarUrl?: string },
   text: string
@@ -1869,7 +2608,7 @@ export async function sendDirectMessage(
   const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'conversations', conversationId, 'messages', msgId), {
+    batch.set(uniDoc(institutionId, 'conversations', conversationId, 'messages', msgId), {
       conversationId,
       senderUid: sender.uid,
       senderName: clampStr(sender.name, 80),
@@ -1878,7 +2617,7 @@ export async function sendDirectMessage(
       text: cleanText,
       createdAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'conversations', conversationId), {
+    batch.update(uniDoc(institutionId, 'conversations', conversationId), {
       lastMessage: clampStr(`${sender.name}: ${cleanText}`, 200),
       lastTime: timeLabel,
       updatedAt: serverTimestamp(),
@@ -1888,13 +2627,14 @@ export async function sendDirectMessage(
     handleFirestoreError(
       error,
       OperationType.CREATE,
-      `conversations/${conversationId}/messages/${msgId}`
+      `universities/${institutionId}/conversations/${conversationId}/messages/${msgId}`
     );
   }
 }
 
 // Opportunities
 export async function saveOpportunity(
+  institutionId: string,
   authorUid: string,
   authorName: string,
   input: Omit<OpportunityItem, 'id' | 'saved' | 'authorUid' | 'authorName'>,
@@ -1904,7 +2644,7 @@ export async function saveOpportunity(
   const cleanReqs = input.requirements.map((r) => clampStr(r, 100)).filter(Boolean).slice(0, 10);
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'opportunities', id), {
+      await updateDoc(uniDoc(institutionId, 'opportunities', id), {
         category: input.category,
         closesLabel: clampStr(input.closesLabel, 40),
         title: clampStr(input.title, 140),
@@ -1916,7 +2656,7 @@ export async function saveOpportunity(
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(doc(db, 'opportunities', id), {
+      await setDoc(uniDoc(institutionId, 'opportunities', id), {
         visibility: 'campus',
         category: input.category,
         closesLabel: clampStr(input.closesLabel, 40),
@@ -1932,15 +2672,23 @@ export async function saveOpportunity(
       });
     }
   } catch (error) {
-    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `opportunities/${id}`);
+    handleFirestoreError(
+      error,
+      existingId ? OperationType.UPDATE : OperationType.CREATE,
+      `universities/${institutionId}/opportunities/${id}`
+    );
   }
 }
 
-export async function deleteOpportunity(id: string) {
+export async function deleteOpportunity(institutionId: string, id: string) {
   try {
-    await deleteDoc(doc(db, 'opportunities', id));
+    await deleteDoc(uniDoc(institutionId, 'opportunities', id));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `opportunities/${id}`);
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `universities/${institutionId}/opportunities/${id}`
+    );
   }
 }
 
@@ -1972,11 +2720,14 @@ export async function markAllNotificationsRead(uid: string, unreadIds: string[])
   }
 }
 
-// Verifications & Admin Registry
-export async function submitVerificationRequest(userProfile: UserProfile) {
+// Student Verifications
+export async function submitVerificationRequest(
+  institutionId: string,
+  userProfile: UserProfile
+) {
   const id = makeSafeId('ver');
   try {
-    await setDoc(doc(db, 'verifications', id), {
+    await setDoc(uniDoc(institutionId, 'verifications', id), {
       studentUid: userProfile.id,
       studentName: clampStr(userProfile.name, 80),
       program: clampStr(`${userProfile.program} ${userProfile.departmentCode} (${userProfile.semester})`, 80),
@@ -1986,22 +2737,27 @@ export async function submitVerificationRequest(userProfile: UserProfile) {
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `verifications/${id}`);
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `universities/${institutionId}/verifications/${id}`
+    );
   }
 }
 
 export async function decideVerification(
+  institutionId: string,
   ver: VerificationRecord,
   decision: 'approved' | 'rejected'
 ) {
   try {
     const batch = writeBatch(db);
-    batch.update(doc(db, 'verifications', ver.id), {
+    batch.update(uniDoc(institutionId, 'verifications', ver.id), {
       status: decision,
       updatedAt: serverTimestamp(),
     });
     if (decision === 'approved' && !ver.studentUid.startsWith('example_')) {
-      const profileRef = doc(db, 'profiles', ver.studentUid);
+      const profileRef = uniDoc(institutionId, 'profiles', ver.studentUid);
       const profileSnap = await getDoc(profileRef);
       if (profileSnap.exists()) {
         batch.update(profileRef, {
@@ -2012,9 +2768,9 @@ export async function decideVerification(
       const notifId = makeSafeId('notif');
       batch.set(doc(db, 'users', ver.studentUid, 'notifications', notifId), {
         recipientUid: ver.studentUid,
-        icon: 'verified',
+        icon: 'verified_user',
         iconVariant: 'success',
-        title: 'Your campus profile verification is complete',
+        title: 'Your campus ID verification has been approved',
         meta: 'Campus Admin • Just now',
         unread: true,
         targetRoute: 'profile',
@@ -2025,19 +2781,10 @@ export async function decideVerification(
     }
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `verifications/${ver.id}`);
-  }
-}
-
-export async function listAdmins(): Promise<AdminEntry[]> {
-  try {
-    const snap = await getDocs(query(collection(db, 'admins'), limit(30)));
-    return snap.docs.map((d) => ({
-      uid: d.id,
-      email: String(d.data().email || ''),
-      grantedBy: String(d.data().grantedBy || ''),
-    }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'admins');
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `universities/${institutionId}/verifications/${ver.id}`
+    );
   }
 }

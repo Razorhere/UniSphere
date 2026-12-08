@@ -24,6 +24,14 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidPairId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInstitutionId(instId) {
+      return instId in ['bcet', 'nitd'];
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -32,13 +40,25 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isBootstrappedAdmin() {
+    function isSuperAdmin() {
       return isVerifiedUser() && request.auth.token.email == 'sinhaaman078@gmail.com';
     }
 
-    function isAdmin() {
-      return isBootstrappedAdmin() ||
-        (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    function isUniversityAdmin(instId) {
+      return isValidInstitutionId(instId) && (
+        isSuperAdmin() ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/universities/$(instId)/admins/$(request.auth.uid)))
+      );
+    }
+
+    function belongsToUniversity(instId) {
+      return isValidInstitutionId(instId) && (
+        isSuperAdmin() ||
+        isUniversityAdmin(instId) ||
+        (isSignedIn() &&
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)/private/account) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)/private/account).data.institutionId == instId)
+      );
     }
 
     function isValidString(val, minLen, maxLen) {
@@ -50,18 +70,25 @@ service cloud.firestore {
         (val.size() == 0 || (val[0] is string && val[0].size() <= 120));
     }
 
-    function isClubManager(clubId) {
+    function isClubManager(instId, clubId) {
       return isVerifiedUser() &&
-        exists(/databases/$(database)/documents/clubs/$(clubId)) &&
-        get(/databases/$(database)/documents/clubs/$(clubId)).data.managerUid == request.auth.uid;
+        exists(/databases/$(database)/documents/universities/$(instId)/clubs/$(clubId)) &&
+        get(/databases/$(database)/documents/universities/$(instId)/clubs/$(clubId)).data.managerUid == request.auth.uid;
     }
 
-    function isClubMember(clubId) {
+    function isClubMember(instId, clubId) {
       return isVerifiedUser() &&
-        exists(/databases/$(database)/documents/clubs/$(clubId)/members/$(request.auth.uid));
+        exists(/databases/$(database)/documents/universities/$(instId)/clubs/$(clubId)/members/$(request.auth.uid));
     }
 
-    // ---- Validation Blueprints (Anti-Update-Gap) ----
+    function isConnectedPair(instId, pairId) {
+      return isValidPairId(pairId) &&
+        exists(/databases/$(database)/documents/universities/$(instId)/connections/$(pairId)) &&
+        get(/databases/$(database)/documents/universities/$(instId)/connections/$(pairId)).data.status == 'connected' &&
+        request.auth.uid in get(/databases/$(database)/documents/universities/$(instId)/connections/$(pairId)).data.participantUids;
+    }
+
+    // ---- Validation Blueprints ----
 
     function isValidPublicProfile(data) {
       return data.keys().hasAll([
@@ -78,7 +105,7 @@ service cloud.firestore {
         ]) &&
         isValidId(data.uid) &&
         data.visibility == 'campus' &&
-        isValidString(data.institutionId, 1, 40) &&
+        isValidInstitutionId(data.institutionId) &&
         isValidString(data.name, 1, 80) &&
         isValidString(data.initials, 1, 4) &&
         isValidString(data.avatarUrl, 0, 500) &&
@@ -103,18 +130,22 @@ service cloud.firestore {
 
     function isValidPrivateAccount(data) {
       return data.keys().hasAll([
-          'uid', 'email', 'institutionId', 'themeMode', 'autoDarkAfter8pm',
-          'showProfileInDirectory', 'allowDirectMessages', 'emailNotifications',
-          'savedOpportunityIds', 'createdAt', 'updatedAt'
+          'uid', 'email', 'institutionId', 'institutionLocked', 'accountType',
+          'themeMode', 'autoDarkAfter8pm', 'showProfileInDirectory',
+          'allowDirectMessages', 'emailNotifications', 'savedOpportunityIds',
+          'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'uid', 'email', 'institutionId', 'themeMode', 'autoDarkAfter8pm',
-          'showProfileInDirectory', 'allowDirectMessages', 'emailNotifications',
-          'savedOpportunityIds', 'createdAt', 'updatedAt'
+          'uid', 'email', 'institutionId', 'institutionLocked', 'accountType',
+          'themeMode', 'autoDarkAfter8pm', 'showProfileInDirectory',
+          'allowDirectMessages', 'emailNotifications', 'savedOpportunityIds',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         isValidString(data.email, 3, 160) &&
-        isValidString(data.institutionId, 1, 40) &&
+        isValidInstitutionId(data.institutionId) &&
+        data.institutionLocked is bool &&
+        data.accountType in ['student', 'teacher'] &&
         data.themeMode in ['light', 'dark', 'system'] &&
         data.autoDarkAfter8pm is bool &&
         data.showProfileInDirectory is bool &&
@@ -126,12 +157,47 @@ service cloud.firestore {
     }
 
     function isValidAdminRecord(data) {
-      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+      return data.keys().hasAll([
+          'uid', 'institutionId', 'name', 'email', 'department',
+          'designation', 'employeeId', 'grantedBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'institutionId', 'name', 'email', 'department',
+          'designation', 'employeeId', 'grantedBy', 'createdAt'
+        ]) &&
         isValidId(data.uid) &&
+        isValidInstitutionId(data.institutionId) &&
+        isValidString(data.name, 1, 80) &&
         isValidString(data.email, 3, 160) &&
+        isValidString(data.department, 1, 100) &&
+        isValidString(data.designation, 1, 80) &&
+        isValidString(data.employeeId, 1, 60) &&
         isValidString(data.grantedBy, 1, 128) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidAdminRequest(data) {
+      return data.keys().hasAll([
+          'uid', 'institutionId', 'name', 'email', 'department',
+          'designation', 'employeeId', 'status', 'reviewedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'institutionId', 'name', 'email', 'department',
+          'designation', 'employeeId', 'status', 'reviewedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidInstitutionId(data.institutionId) &&
+        isValidString(data.name, 1, 80) &&
+        isValidString(data.email, 3, 160) &&
+        isValidString(data.department, 1, 100) &&
+        isValidString(data.designation, 1, 80) &&
+        isValidString(data.employeeId, 1, 60) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        isValidString(data.reviewedBy, 0, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     function isValidSystemBootstrap(data) {
@@ -290,6 +356,20 @@ service cloud.firestore {
         data.joinedAt is timestamp;
     }
 
+    function isValidClubAnnouncement(data) {
+      return data.keys().hasAll(['clubId', 'title', 'body', 'authorUid', 'authorName', 'authorRole', 'timeLabel', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['clubId', 'title', 'body', 'authorUid', 'authorName', 'authorRole', 'timeLabel', 'createdAt', 'updatedAt']) &&
+        isValidId(data.clubId) &&
+        isValidString(data.title, 1, 140) &&
+        isValidString(data.body, 1, 2000) &&
+        isValidId(data.authorUid) &&
+        isValidString(data.authorName, 1, 80) &&
+        data.authorRole in ['Student Manager', 'Campus Admin'] &&
+        isValidString(data.timeLabel, 1, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidClubSubGroup(data) {
       return data.keys().hasAll(['clubId', 'initials', 'name', 'preview', 'memberCount', 'membersSummary', 'createdBy', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['clubId', 'initials', 'name', 'preview', 'memberCount', 'membersSummary', 'createdBy', 'createdAt', 'updatedAt']) &&
@@ -336,8 +416,8 @@ service cloud.firestore {
     }
 
     function isValidConversation(data) {
-      return data.keys().hasAll(['name', 'initials', 'avatarUrl', 'subtitle', 'lastMessage', 'lastTime', 'isGroup', 'participantUids', 'memberSummaries', 'sharedFiles', 'createdBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['name', 'initials', 'avatarUrl', 'subtitle', 'lastMessage', 'lastTime', 'isGroup', 'participantUids', 'memberSummaries', 'sharedFiles', 'createdBy', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['name', 'initials', 'avatarUrl', 'subtitle', 'lastMessage', 'lastTime', 'isGroup', 'connectionPairId', 'participantUids', 'memberSummaries', 'sharedFiles', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'initials', 'avatarUrl', 'subtitle', 'lastMessage', 'lastTime', 'isGroup', 'connectionPairId', 'participantUids', 'memberSummaries', 'sharedFiles', 'createdBy', 'createdAt', 'updatedAt']) &&
         isValidString(data.name, 1, 100) &&
         isValidString(data.initials, 1, 4) &&
         isValidString(data.avatarUrl, 0, 500) &&
@@ -345,7 +425,8 @@ service cloud.firestore {
         isValidString(data.lastMessage, 0, 200) &&
         isValidString(data.lastTime, 0, 30) &&
         data.isGroup is bool &&
-        data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 20 &&
+        isValidPairId(data.connectionPairId) &&
+        data.participantUids is list && data.participantUids.size() >= 2 && data.participantUids.size() <= 20 &&
         data.participantUids[0] is string &&
         data.memberSummaries is list && data.memberSummaries.size() >= 1 && data.memberSummaries.size() <= 20 &&
         data.memberSummaries[0] is map &&
@@ -400,55 +481,37 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // ---- Collection Match Rules ----
-
-    match /profiles/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) &&
-        (isOwner(userId) || isAdmin() || (resource != null && existing().visibility == 'campus'));
-      allow list: if isSignedIn() && existing().visibility == 'campus';
-      allow create: if isVerifiedUser() && isValidId(userId) && isValidPublicProfile(incoming()) &&
-        incoming().uid == userId &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (isOwner(userId) && incoming().verified == false)
-        );
-      allow update: if isVerifiedUser() && isValidId(userId) && isValidPublicProfile(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (isOwner(userId) &&
-            incoming().verified == existing().verified &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'institutionId', 'name', 'initials', 'avatarUrl', 'department',
-              'departmentCode', 'program', 'admissionYear', 'currentYear',
-              'semester', 'role', 'subtitle', 'bio', 'skills', 'clubs',
-              'projects', 'onboarded', 'updatedAt'
-            ]))
-        );
-      allow delete: if isValidId(userId) && isAdmin();
-    }
+    // ---- Private User Namespace (Owner-Only PII & Tenant Lock) ----
 
     match /users/{userId}/private/{docId} {
-      allow get: if isValidId(userId) && docId == 'account' && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && docId == 'account' && (isOwner(userId) || isSuperAdmin());
       allow list: if false;
       allow create: if isVerifiedUser() && isValidId(userId) && docId == 'account' &&
         isOwner(userId) && isValidPrivateAccount(incoming()) &&
         incoming().uid == userId &&
+        (isSuperAdmin() || incoming().accountType == 'student') &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isVerifiedUser() && isValidId(userId) && docId == 'account' &&
-        isOwner(userId) && isValidPrivateAccount(incoming()) &&
+        isValidPrivateAccount(incoming()) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'email', 'institutionId', 'themeMode', 'autoDarkAfter8pm',
-          'showProfileInDirectory', 'allowDirectMessages', 'emailNotifications',
-          'savedOpportunityIds', 'updatedAt'
-        ]);
-      allow delete: if isValidId(userId) && docId == 'account' && (isOwner(userId) || isAdmin());
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (isOwner(userId) &&
+            (!('institutionLocked' in existing()) || existing().institutionLocked == false || incoming().institutionId == existing().institutionId) &&
+            (!('institutionLocked' in existing()) || existing().institutionLocked == false || incoming().institutionLocked == true) &&
+            ((!('accountType' in existing()) && incoming().accountType == 'student') ||
+              ('accountType' in existing() && incoming().accountType == existing().accountType) ||
+              (incoming().accountType == 'teacher' &&
+                exists(/databases/$(database)/documents/universities/$(incoming().institutionId)/admins/$(userId)))) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'email', 'institutionId', 'institutionLocked', 'accountType',
+              'themeMode', 'autoDarkAfter8pm', 'showProfileInDirectory',
+              'allowDirectMessages', 'emailNotifications', 'savedOpportunityIds', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(userId) && docId == 'account' && (isOwner(userId) || isSuperAdmin());
     }
 
     match /users/{userId}/tasks/{taskId} {
@@ -469,372 +532,574 @@ service cloud.firestore {
     }
 
     match /users/{userId}/notifications/{notifId} {
-      allow get: if isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
-      allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
       allow create: if isVerifiedUser() && isValidId(userId) && isValidId(notifId) &&
         isValidNotification(incoming()) &&
         incoming().recipientUid == userId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (isOwner(userId) || isAdmin());
+        (isOwner(userId) || isSuperAdmin() ||
+          isUniversityAdmin('bcet') || isUniversityAdmin('nitd'));
       allow update: if isVerifiedUser() && isValidId(userId) && isValidId(notifId) &&
         isValidNotification(incoming()) &&
         incoming().recipientUid == existing().recipientUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          isAdmin() ||
+          isSuperAdmin() ||
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['unread', 'updatedAt']))
         );
-      allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
+      allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isSuperAdmin());
     }
 
-    match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isValidId(userId) && isAdmin() && isValidAdminRecord(incoming()) &&
-        incoming().uid == userId &&
-        incoming().createdAt == request.time;
-      allow update: if false;
-      allow delete: if isValidId(userId) && isAdmin();
-    }
+    // ---- Strictly Isolated Per-University Data Trees ----
 
-    match /system/{docId} {
-      allow get: if isSignedIn() && docId == 'bootstrap';
-      allow list: if false;
-      allow create: if docId == 'bootstrap' && isAdmin() && isValidSystemBootstrap(incoming()) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if docId == 'bootstrap' && isAdmin() && isValidSystemBootstrap(incoming()) &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'seededBy', 'updatedAt']);
-      allow delete: if false;
-    }
+    match /universities/{institutionId} {
 
-    match /verifications/{verificationId} {
-      allow get: if isSignedIn() && isValidId(verificationId) &&
-        (isAdmin() || (resource != null && existing().studentUid == request.auth.uid));
-      allow list: if isSignedIn() && (existing().studentUid == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser() && isValidId(verificationId) && isValidVerification(incoming()) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (incoming().studentUid == request.auth.uid && incoming().status == 'pending')
-        );
-      allow update: if isVerifiedUser() && isValidId(verificationId) && isValidVerification(incoming()) &&
-        incoming().studentUid == existing().studentUid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (existing().studentUid == request.auth.uid &&
-            existing().status == 'pending' &&
-            incoming().status == 'pending' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'program', 'submittedLabel', 'updatedAt']))
-        );
-      allow delete: if isValidId(verificationId) && isAdmin();
-    }
-
-    match /subjects/{subjectId} {
-      allow get: if isSignedIn() && isValidId(subjectId) &&
-        (isAdmin() || (resource != null && existing().visibility == 'campus'));
-      allow list: if isSignedIn() && existing().visibility == 'campus';
-      allow create: if isValidId(subjectId) && isAdmin() && isValidSubject(incoming()) &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(subjectId) && isAdmin() && isValidSubject(incoming()) &&
-        incoming().createdBy == existing().createdBy &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'instructor', 'credits', 'semester', 'actionLabel', 'targetRoute', 'updatedAt']);
-      allow delete: if isValidId(subjectId) && isAdmin();
-    }
-
-    match /timetableSlots/{slotId} {
-      allow get: if isSignedIn() && isValidId(slotId) &&
-        (isAdmin() || (resource != null && existing().visibility == 'campus'));
-      allow list: if isSignedIn() && existing().visibility == 'campus';
-      allow create: if isValidId(slotId) && isAdmin() && isValidTimetableSlot(incoming()) &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(slotId) && isAdmin() && isValidTimetableSlot(incoming()) &&
-        incoming().createdBy == existing().createdBy &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['time', 'code', 'title', 'meta', 'status', 'updatedAt']);
-      allow delete: if isValidId(slotId) && isAdmin();
-    }
-
-    match /assignments/{assignmentId} {
-      allow get: if isSignedIn() && isValidId(assignmentId) &&
-        (isAdmin() || (resource != null && existing().visibility == 'campus'));
-      allow list: if isSignedIn() && existing().visibility == 'campus';
-      allow create: if isValidId(assignmentId) && isAdmin() && isValidAssignment(incoming()) &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(assignmentId) && isAdmin() && isValidAssignment(incoming()) &&
-        incoming().createdBy == existing().createdBy &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'course', 'dueLabel', 'urgency', 'icon', 'hasTaskProgress', 'updatedAt']);
-      allow delete: if isValidId(assignmentId) && isAdmin();
-    }
-
-    match /announcements/{announcementId} {
-      allow get: if isSignedIn() && isValidId(announcementId) &&
-        (isAdmin() || (resource != null && existing().visibility == 'campus'));
-      allow list: if isSignedIn() && existing().visibility == 'campus';
-      allow create: if isValidId(announcementId) && isAdmin() && isValidAnnouncement(incoming()) &&
-        incoming().authorUid == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(announcementId) && isAdmin() && isValidAnnouncement(incoming()) &&
-        incoming().authorUid == existing().authorUid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['category', 'variant', 'timeLabel', 'title', 'body', 'authorName', 'updatedAt']);
-      allow delete: if isValidId(announcementId) && isAdmin();
-    }
-
-    match /calendarEvents/{eventId} {
-      allow get: if isSignedIn() && isValidId(eventId) &&
-        (isAdmin() || (resource != null && (existing().scope == 'campus' || existing().ownerUid == request.auth.uid)));
-      allow list: if isSignedIn() &&
-        (existing().scope == 'campus' || existing().ownerUid == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser() && isValidId(eventId) && isValidCalendarEvent(incoming()) &&
-        incoming().ownerUid == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (incoming().scope == 'personal' || isAdmin());
-      allow update: if isVerifiedUser() && isValidId(eventId) && isValidCalendarEvent(incoming()) &&
-        incoming().ownerUid == existing().ownerUid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (existing().ownerUid == request.auth.uid &&
-            existing().scope == 'personal' &&
-            incoming().scope == 'personal' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['dayKey', 'dayNumber', 'category', 'time', 'title', 'location', 'updatedAt']))
-        );
-      allow delete: if isVerifiedUser() && isValidId(eventId) &&
-        ((existing().ownerUid == request.auth.uid && existing().scope == 'personal') || isAdmin());
-    }
-
-    match /resources/{resourceId} {
-      allow get: if isSignedIn() && isValidId(resourceId) &&
-        (isAdmin() || (resource != null && (existing().status in ['approved', 'published'] || existing().uploaderUid == request.auth.uid)));
-      allow list: if isSignedIn() &&
-        (existing().status in ['approved', 'published'] || existing().uploaderUid == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser() && isValidId(resourceId) && isValidResource(incoming()) &&
-        incoming().uploaderUid == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (incoming().status == 'pending' && incoming().statusVariant == 'warning')
-        );
-      allow update: if isVerifiedUser() && isValidId(resourceId) && isValidResource(incoming()) &&
-        incoming().uploaderUid == existing().uploaderUid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (existing().uploaderUid == request.auth.uid &&
-            existing().status == 'pending' &&
-            incoming().status == 'pending' &&
-            incoming().statusVariant == 'warning' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'meta', 'year', 'type', 'badgeType', 'icon', 'courseCode', 'summary', 'updatedAt']))
-        );
-      allow delete: if isVerifiedUser() && isValidId(resourceId) &&
-        ((existing().uploaderUid == request.auth.uid && existing().status == 'pending') || isAdmin());
-    }
-
-    match /clubs/{clubId} {
-      allow get: if isSignedIn() && isValidId(clubId) &&
-        (isAdmin() || (resource != null && existing().visibility == 'campus'));
-      allow list: if isSignedIn() && existing().visibility == 'campus';
-      allow create: if isValidId(clubId) && isAdmin() && isValidClub(incoming()) &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser() && isValidId(clubId) && isValidClub(incoming()) &&
-        incoming().createdBy == existing().createdBy &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (existing().managerUid == request.auth.uid &&
-            incoming().managerUid == existing().managerUid &&
-            incoming().leadManager == existing().leadManager &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'icon', 'category', 'meta', 'description', 'groupCount', 'updatedAt'])) ||
-          (incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'meta', 'updatedAt']) && (
-            (incoming().memberCount == existing().memberCount + 1 &&
-              !exists(/databases/$(database)/documents/clubs/$(clubId)/members/$(request.auth.uid)) &&
-              existsAfter(/databases/$(database)/documents/clubs/$(clubId)/members/$(request.auth.uid))) ||
-            (incoming().memberCount == existing().memberCount - 1 &&
-              exists(/databases/$(database)/documents/clubs/$(clubId)/members/$(request.auth.uid)) &&
-              !existsAfter(/databases/$(database)/documents/clubs/$(clubId)/members/$(request.auth.uid)))
-          ))
-        );
-      allow delete: if isValidId(clubId) && isAdmin();
-
-      match /members/{memberUid} {
-        allow get: if isSignedIn() && isValidId(clubId) && isValidId(memberUid) &&
-          (isOwner(memberUid) || isClubManager(clubId) || isAdmin());
-        allow list: if isSignedIn() && isValidId(clubId) &&
-          (existing().uid == request.auth.uid || isClubManager(clubId) || isAdmin());
-        allow create: if isVerifiedUser() && isValidId(clubId) && isValidId(memberUid) &&
-          isValidClubMember(incoming()) &&
-          incoming().clubId == clubId &&
-          incoming().uid == memberUid &&
-          incoming().joinedAt == request.time &&
-          exists(/databases/$(database)/documents/clubs/$(clubId)) && (
-            isAdmin() ||
-            (isOwner(memberUid) && incoming().role == 'member')
-          );
-        allow update: if isValidId(clubId) && isValidId(memberUid) && isAdmin() &&
-          isValidClubMember(incoming()) &&
-          incoming().clubId == existing().clubId &&
-          incoming().uid == existing().uid &&
-          incoming().joinedAt == existing().joinedAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'name']);
-        allow delete: if isVerifiedUser() && isValidId(clubId) && isValidId(memberUid) &&
-          (isOwner(memberUid) || isClubManager(clubId) || isAdmin());
+      // University Teacher/Admin Roster
+      match /admins/{userId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(userId) &&
+          (isOwner(userId) || isUniversityAdmin(institutionId));
+        allow list: if isValidInstitutionId(institutionId) && isUniversityAdmin(institutionId);
+        allow create: if isValidInstitutionId(institutionId) && isValidId(userId) &&
+          isUniversityAdmin(institutionId) && isValidAdminRecord(incoming()) &&
+          incoming().uid == userId &&
+          incoming().institutionId == institutionId &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidInstitutionId(institutionId) && isValidId(userId) &&
+          isUniversityAdmin(institutionId);
       }
 
-      match /subgroups/{groupId} {
-        allow get: if isSignedIn() && isValidId(clubId) && isValidId(groupId) &&
-          exists(/databases/$(database)/documents/clubs/$(clubId));
-        allow list: if isSignedIn() && isValidId(clubId) &&
-          exists(/databases/$(database)/documents/clubs/$(clubId));
-        allow create: if isVerifiedUser() && isValidId(clubId) && isValidId(groupId) &&
-          isValidClubSubGroup(incoming()) &&
-          incoming().clubId == clubId &&
+      // Teacher / Admin Onboarding Applications (Approved by same-university admins or Super-Admin)
+      match /adminRequests/{userId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(userId) &&
+          (isOwner(userId) || isUniversityAdmin(institutionId));
+        allow list: if isValidInstitutionId(institutionId) && isUniversityAdmin(institutionId);
+        allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(userId) &&
+          isOwner(userId) && isValidAdminRequest(incoming()) &&
+          incoming().uid == userId &&
+          incoming().institutionId == institutionId &&
+          incoming().status == 'pending' &&
+          incoming().reviewedBy == '' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(userId) &&
+          isValidAdminRequest(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().institutionId == existing().institutionId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            (isUniversityAdmin(institutionId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt'])) ||
+            (isOwner(userId) &&
+              incoming().status == 'pending' &&
+              incoming().reviewedBy == '' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'email', 'department', 'designation', 'employeeId', 'status', 'reviewedBy', 'updatedAt'
+              ]))
+          );
+        allow delete: if isValidInstitutionId(institutionId) && isValidId(userId) &&
+          (isOwner(userId) || isUniversityAdmin(institutionId));
+      }
+
+      // Per-University One-Time Seed Sentinel
+      match /system/{docId} {
+        allow get: if isValidInstitutionId(institutionId) && docId == 'bootstrap' &&
+          (isUniversityAdmin(institutionId) || belongsToUniversity(institutionId));
+        allow list: if false;
+        allow create: if isValidInstitutionId(institutionId) && docId == 'bootstrap' &&
+          isUniversityAdmin(institutionId) && isValidSystemBootstrap(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidInstitutionId(institutionId) && docId == 'bootstrap' &&
+          isUniversityAdmin(institutionId) && isValidSystemBootstrap(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'seededBy', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // University-Isolated Campus Profiles
+      match /profiles/{userId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(userId) &&
+          belongsToUniversity(institutionId) &&
+          (isOwner(userId) || isUniversityAdmin(institutionId) || (resource != null && existing().visibility == 'campus'));
+        allow list: if isValidInstitutionId(institutionId) &&
+          belongsToUniversity(institutionId) && existing().visibility == 'campus';
+        allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(userId) &&
+          belongsToUniversity(institutionId) && isValidPublicProfile(incoming()) &&
+          incoming().uid == userId &&
+          incoming().institutionId == institutionId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            isUniversityAdmin(institutionId) ||
+            (isOwner(userId) && incoming().verified == false && incoming().role != 'Faculty')
+          );
+        allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(userId) &&
+          belongsToUniversity(institutionId) && isValidPublicProfile(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().institutionId == existing().institutionId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isUniversityAdmin(institutionId) ||
+            (isOwner(userId) &&
+              incoming().verified == existing().verified &&
+              incoming().role == existing().role &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'initials', 'avatarUrl', 'department',
+                'departmentCode', 'program', 'admissionYear', 'currentYear',
+                'semester', 'subtitle', 'bio', 'skills', 'clubs',
+                'projects', 'onboarded', 'updatedAt'
+              ]))
+          );
+        allow delete: if isValidInstitutionId(institutionId) && isValidId(userId) &&
+          isUniversityAdmin(institutionId);
+      }
+
+      // University-Isolated Student Verifications
+      match /verifications/{verificationId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(verificationId) &&
+          belongsToUniversity(institutionId) &&
+          (isUniversityAdmin(institutionId) || (resource != null && existing().studentUid == request.auth.uid));
+        allow list: if isValidInstitutionId(institutionId) && belongsToUniversity(institutionId) &&
+          (existing().studentUid == request.auth.uid || isUniversityAdmin(institutionId));
+        allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(verificationId) &&
+          belongsToUniversity(institutionId) && isValidVerification(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            isUniversityAdmin(institutionId) ||
+            (incoming().studentUid == request.auth.uid && incoming().status == 'pending')
+          );
+        allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(verificationId) &&
+          belongsToUniversity(institutionId) && isValidVerification(incoming()) &&
+          incoming().studentUid == existing().studentUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isUniversityAdmin(institutionId) ||
+            (existing().studentUid == request.auth.uid &&
+              existing().status == 'pending' &&
+              incoming().status == 'pending' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'program', 'submittedLabel', 'updatedAt']))
+          );
+        allow delete: if isValidInstitutionId(institutionId) && isValidId(verificationId) &&
+          isUniversityAdmin(institutionId);
+      }
+
+      // Academics: Subjects
+      match /subjects/{subjectId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(subjectId) &&
+          belongsToUniversity(institutionId) &&
+          (isUniversityAdmin(institutionId) || (resource != null && existing().visibility == 'campus'));
+        allow list: if isValidInstitutionId(institutionId) &&
+          belongsToUniversity(institutionId) && existing().visibility == 'campus';
+        allow create: if isValidInstitutionId(institutionId) && isValidId(subjectId) &&
+          isUniversityAdmin(institutionId) && isValidSubject(incoming()) &&
           incoming().createdBy == request.auth.uid &&
           incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidInstitutionId(institutionId) && isValidId(subjectId) &&
+          isUniversityAdmin(institutionId) && isValidSubject(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (isClubManager(clubId) || isAdmin());
-        allow update: if isVerifiedUser() && isValidId(clubId) && isValidId(groupId) &&
-          isValidClubSubGroup(incoming()) &&
-          incoming().clubId == existing().clubId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'instructor', 'credits', 'semester', 'actionLabel', 'targetRoute', 'updatedAt']);
+        allow delete: if isValidInstitutionId(institutionId) && isValidId(subjectId) &&
+          isUniversityAdmin(institutionId);
+      }
+
+      // Academics: Timetable Slots
+      match /timetableSlots/{slotId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(slotId) &&
+          belongsToUniversity(institutionId) &&
+          (isUniversityAdmin(institutionId) || (resource != null && existing().visibility == 'campus'));
+        allow list: if isValidInstitutionId(institutionId) &&
+          belongsToUniversity(institutionId) && existing().visibility == 'campus';
+        allow create: if isValidInstitutionId(institutionId) && isValidId(slotId) &&
+          isUniversityAdmin(institutionId) && isValidTimetableSlot(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidInstitutionId(institutionId) && isValidId(slotId) &&
+          isUniversityAdmin(institutionId) && isValidTimetableSlot(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['time', 'code', 'title', 'meta', 'status', 'updatedAt']);
+        allow delete: if isValidInstitutionId(institutionId) && isValidId(slotId) &&
+          isUniversityAdmin(institutionId);
+      }
+
+      // Academics: Assignments
+      match /assignments/{assignmentId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(assignmentId) &&
+          belongsToUniversity(institutionId) &&
+          (isUniversityAdmin(institutionId) || (resource != null && existing().visibility == 'campus'));
+        allow list: if isValidInstitutionId(institutionId) &&
+          belongsToUniversity(institutionId) && existing().visibility == 'campus';
+        allow create: if isValidInstitutionId(institutionId) && isValidId(assignmentId) &&
+          isUniversityAdmin(institutionId) && isValidAssignment(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidInstitutionId(institutionId) && isValidId(assignmentId) &&
+          isUniversityAdmin(institutionId) && isValidAssignment(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'course', 'dueLabel', 'urgency', 'icon', 'hasTaskProgress', 'updatedAt']);
+        allow delete: if isValidInstitutionId(institutionId) && isValidId(assignmentId) &&
+          isUniversityAdmin(institutionId);
+      }
+
+      // Campus-Wide Announcements
+      match /announcements/{announcementId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(announcementId) &&
+          belongsToUniversity(institutionId) &&
+          (isUniversityAdmin(institutionId) || (resource != null && existing().visibility == 'campus'));
+        allow list: if isValidInstitutionId(institutionId) &&
+          belongsToUniversity(institutionId) && existing().visibility == 'campus';
+        allow create: if isValidInstitutionId(institutionId) && isValidId(announcementId) &&
+          isUniversityAdmin(institutionId) && isValidAnnouncement(incoming()) &&
+          incoming().authorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidInstitutionId(institutionId) && isValidId(announcementId) &&
+          isUniversityAdmin(institutionId) && isValidAnnouncement(incoming()) &&
+          incoming().authorUid == existing().authorUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['category', 'variant', 'timeLabel', 'title', 'body', 'authorName', 'updatedAt']);
+        allow delete: if isValidInstitutionId(institutionId) && isValidId(announcementId) &&
+          isUniversityAdmin(institutionId);
+      }
+
+      // Calendar Events
+      match /calendarEvents/{eventId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(eventId) &&
+          belongsToUniversity(institutionId) &&
+          (isUniversityAdmin(institutionId) || (resource != null && (existing().scope == 'campus' || existing().ownerUid == request.auth.uid)));
+        allow list: if isValidInstitutionId(institutionId) && belongsToUniversity(institutionId) &&
+          (existing().scope == 'campus' || existing().ownerUid == request.auth.uid || isUniversityAdmin(institutionId));
+        allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(eventId) &&
+          belongsToUniversity(institutionId) && isValidCalendarEvent(incoming()) &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (incoming().scope == 'personal' || isUniversityAdmin(institutionId));
+        allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(eventId) &&
+          belongsToUniversity(institutionId) && isValidCalendarEvent(incoming()) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isUniversityAdmin(institutionId) ||
+            (existing().ownerUid == request.auth.uid &&
+              existing().scope == 'personal' &&
+              incoming().scope == 'personal' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['dayKey', 'dayNumber', 'category', 'time', 'title', 'location', 'updatedAt']))
+          );
+        allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(eventId) &&
+          belongsToUniversity(institutionId) &&
+          ((existing().ownerUid == request.auth.uid && existing().scope == 'personal') || isUniversityAdmin(institutionId));
+      }
+
+      // Resources & PYQs
+      match /resources/{resourceId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(resourceId) &&
+          belongsToUniversity(institutionId) &&
+          (isUniversityAdmin(institutionId) || (resource != null && (existing().status in ['approved', 'published'] || existing().uploaderUid == request.auth.uid)));
+        allow list: if isValidInstitutionId(institutionId) && belongsToUniversity(institutionId) &&
+          (existing().status in ['approved', 'published'] || existing().uploaderUid == request.auth.uid || isUniversityAdmin(institutionId));
+        allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(resourceId) &&
+          belongsToUniversity(institutionId) && isValidResource(incoming()) &&
+          incoming().uploaderUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            isUniversityAdmin(institutionId) ||
+            (incoming().status == 'pending' && incoming().statusVariant == 'warning')
+          );
+        allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(resourceId) &&
+          belongsToUniversity(institutionId) && isValidResource(incoming()) &&
+          incoming().uploaderUid == existing().uploaderUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isUniversityAdmin(institutionId) ||
+            (existing().uploaderUid == request.auth.uid &&
+              existing().status == 'pending' &&
+              incoming().status == 'pending' &&
+              incoming().statusVariant == 'warning' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'meta', 'year', 'type', 'badgeType', 'icon', 'courseCode', 'summary', 'updatedAt']))
+          );
+        allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(resourceId) &&
+          belongsToUniversity(institutionId) &&
+          ((existing().uploaderUid == request.auth.uid && existing().status == 'pending') || isUniversityAdmin(institutionId));
+      }
+
+      // Clubs, Members, Official Announcements & Sub-Group Chats
+      match /clubs/{clubId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(clubId) &&
+          belongsToUniversity(institutionId) &&
+          (isUniversityAdmin(institutionId) || (resource != null && existing().visibility == 'campus'));
+        allow list: if isValidInstitutionId(institutionId) &&
+          belongsToUniversity(institutionId) && existing().visibility == 'campus';
+        allow create: if isValidInstitutionId(institutionId) && isValidId(clubId) &&
+          isUniversityAdmin(institutionId) && isValidClub(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(clubId) &&
+          belongsToUniversity(institutionId) && isValidClub(incoming()) &&
           incoming().createdBy == existing().createdBy &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time && (
-            isAdmin() ||
-            (isClubManager(clubId) && incoming().diff(existing()).affectedKeys().hasOnly(['initials', 'name', 'preview', 'memberCount', 'membersSummary', 'updatedAt'])) ||
-            (isClubMember(clubId) && incoming().diff(existing()).affectedKeys().hasOnly(['preview', 'updatedAt']))
+            isUniversityAdmin(institutionId) ||
+            (existing().managerUid == request.auth.uid &&
+              incoming().managerUid == existing().managerUid &&
+              incoming().leadManager == existing().leadManager &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'icon', 'category', 'meta', 'description', 'groupCount', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'meta', 'updatedAt']) && (
+              (incoming().memberCount == existing().memberCount + 1 &&
+                !exists(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId)/members/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId)/members/$(request.auth.uid))) ||
+              (incoming().memberCount == existing().memberCount - 1 &&
+                exists(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId)/members/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId)/members/$(request.auth.uid)))
+            ))
           );
-        allow delete: if isVerifiedUser() && isValidId(clubId) && isValidId(groupId) &&
-          (isClubManager(clubId) || isAdmin());
+        allow delete: if isValidInstitutionId(institutionId) && isValidId(clubId) &&
+          isUniversityAdmin(institutionId);
 
-        match /messages/{messageId} {
-          allow get: if isSignedIn() && isValidId(clubId) && isValidId(groupId) && isValidId(messageId) &&
-            (isClubMember(clubId) || isClubManager(clubId) || isAdmin());
-          allow list: if isSignedIn() && isValidId(clubId) && isValidId(groupId) &&
-            (isClubMember(clubId) || isClubManager(clubId) || isAdmin());
-          allow create: if isVerifiedUser() && isValidId(clubId) && isValidId(groupId) && isValidId(messageId) &&
-            isValidClubMessage(incoming()) &&
+        match /members/{memberUid} {
+          allow get: if isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(memberUid) &&
+            belongsToUniversity(institutionId) &&
+            (isOwner(memberUid) || isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+          allow list: if isValidInstitutionId(institutionId) && isValidId(clubId) &&
+            belongsToUniversity(institutionId) &&
+            (existing().uid == request.auth.uid || isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+          allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(memberUid) &&
+            belongsToUniversity(institutionId) && isValidClubMember(incoming()) &&
             incoming().clubId == clubId &&
-            incoming().groupId == groupId &&
-            incoming().senderUid == request.auth.uid &&
+            incoming().uid == memberUid &&
+            incoming().joinedAt == request.time &&
+            exists(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId)) && (
+              isUniversityAdmin(institutionId) ||
+              (isOwner(memberUid) && incoming().role == 'member')
+            );
+          allow update: if isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(memberUid) &&
+            isUniversityAdmin(institutionId) && isValidClubMember(incoming()) &&
+            incoming().clubId == existing().clubId &&
+            incoming().uid == existing().uid &&
+            incoming().joinedAt == existing().joinedAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'name']);
+          allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(memberUid) &&
+            belongsToUniversity(institutionId) &&
+            (isOwner(memberUid) || isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+        }
+
+        // Club Announcements: Student Manager & Campus Admin post/delete; university members read-only
+        match /announcements/{announcementId} {
+          allow get: if isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(announcementId) &&
+            belongsToUniversity(institutionId) &&
+            exists(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId));
+          allow list: if isValidInstitutionId(institutionId) && isValidId(clubId) &&
+            belongsToUniversity(institutionId) &&
+            exists(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId));
+          allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(announcementId) &&
+            belongsToUniversity(institutionId) && isValidClubAnnouncement(incoming()) &&
+            incoming().clubId == clubId &&
+            incoming().authorUid == request.auth.uid &&
             incoming().createdAt == request.time &&
-            exists(/databases/$(database)/documents/clubs/$(clubId)/subgroups/$(groupId)) &&
-            (isClubMember(clubId) || isClubManager(clubId) || isAdmin());
-          allow update: if false;
-          allow delete: if isVerifiedUser() && isValidId(clubId) && isValidId(groupId) && isValidId(messageId) &&
-            (existing().senderUid == request.auth.uid || isClubManager(clubId) || isAdmin());
+            incoming().updatedAt == request.time &&
+            exists(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId)) &&
+            (isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+          allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(announcementId) &&
+            belongsToUniversity(institutionId) && isValidClubAnnouncement(incoming()) &&
+            incoming().clubId == existing().clubId &&
+            incoming().authorUid == existing().authorUid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'updatedAt']) &&
+            (isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+          allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(announcementId) &&
+            belongsToUniversity(institutionId) &&
+            (isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+        }
+
+        match /subgroups/{groupId} {
+          allow get: if isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(groupId) &&
+            belongsToUniversity(institutionId) &&
+            exists(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId));
+          allow list: if isValidInstitutionId(institutionId) && isValidId(clubId) &&
+            belongsToUniversity(institutionId) &&
+            exists(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId));
+          allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(groupId) &&
+            belongsToUniversity(institutionId) && isValidClubSubGroup(incoming()) &&
+            incoming().clubId == clubId &&
+            incoming().createdBy == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            exists(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId)) &&
+            (isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+          allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(groupId) &&
+            belongsToUniversity(institutionId) && isValidClubSubGroup(incoming()) &&
+            incoming().clubId == existing().clubId &&
+            incoming().createdBy == existing().createdBy &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time && (
+              isUniversityAdmin(institutionId) ||
+              (isClubManager(institutionId, clubId) && incoming().diff(existing()).affectedKeys().hasOnly(['initials', 'name', 'preview', 'memberCount', 'membersSummary', 'updatedAt'])) ||
+              (isClubMember(institutionId, clubId) && incoming().diff(existing()).affectedKeys().hasOnly(['preview', 'updatedAt']))
+            );
+          allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(groupId) &&
+            belongsToUniversity(institutionId) &&
+            (isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+
+          match /messages/{messageId} {
+            allow get: if isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(groupId) && isValidId(messageId) &&
+              belongsToUniversity(institutionId) &&
+              (isClubMember(institutionId, clubId) || isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+            allow list: if isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(groupId) &&
+              belongsToUniversity(institutionId) &&
+              (isClubMember(institutionId, clubId) || isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+            allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(groupId) && isValidId(messageId) &&
+              belongsToUniversity(institutionId) && isValidClubMessage(incoming()) &&
+              incoming().clubId == clubId &&
+              incoming().groupId == groupId &&
+              incoming().senderUid == request.auth.uid &&
+              incoming().createdAt == request.time &&
+              exists(/databases/$(database)/documents/universities/$(institutionId)/clubs/$(clubId)/subgroups/$(groupId)) &&
+              (isClubMember(institutionId, clubId) || isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+            allow update: if false;
+            allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(clubId) && isValidId(groupId) && isValidId(messageId) &&
+              belongsToUniversity(institutionId) &&
+              (existing().senderUid == request.auth.uid || isClubManager(institutionId, clubId) || isUniversityAdmin(institutionId));
+          }
         }
       }
-    }
 
-    match /connections/{connectionId} {
-      allow get: if isSignedIn() && isValidId(connectionId) &&
-        (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
-      allow list: if isSignedIn() &&
-        (request.auth.uid in existing().participantUids || isAdmin());
-      allow create: if isVerifiedUser() && isValidId(connectionId) && isValidConnection(incoming()) &&
-        incoming().fromUid == request.auth.uid &&
-        incoming().status == 'pending' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser() && isValidId(connectionId) && isValidConnection(incoming()) &&
-        incoming().fromUid == existing().fromUid &&
-        incoming().toUid == existing().toUid &&
-        incoming().participantUids == existing().participantUids &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (existing().toUid == request.auth.uid &&
-            existing().status == 'pending' &&
-            incoming().status == 'connected' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
-        );
-      allow delete: if isVerifiedUser() && isValidId(connectionId) &&
-        (request.auth.uid in existing().participantUids || isAdmin());
-    }
-
-    match /conversations/{conversationId} {
-      allow get: if isSignedIn() && isValidId(conversationId) &&
-        (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
-      allow list: if isSignedIn() &&
-        (request.auth.uid in existing().participantUids || isAdmin());
-      allow create: if isVerifiedUser() && isValidId(conversationId) && isValidConversation(incoming()) &&
-        incoming().createdBy == request.auth.uid &&
-        request.auth.uid in incoming().participantUids &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser() && isValidId(conversationId) && isValidConversation(incoming()) &&
-        incoming().createdBy == existing().createdBy &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (request.auth.uid in existing().participantUids &&
-            incoming().participantUids == existing().participantUids &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastTime', 'sharedFiles', 'updatedAt']))
-        );
-      allow delete: if isVerifiedUser() && isValidId(conversationId) &&
-        (existing().createdBy == request.auth.uid || isAdmin());
-
-      match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidId(conversationId) && isValidId(messageId) &&
-          (isAdmin() || (exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
-            request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids));
-        allow list: if isSignedIn() && isValidId(conversationId) &&
-          (isAdmin() || (exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
-            request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids));
-        allow create: if isVerifiedUser() && isValidId(conversationId) && isValidId(messageId) &&
-          isValidDirectMessage(incoming()) &&
-          incoming().conversationId == conversationId &&
-          incoming().senderUid == request.auth.uid &&
+      // Deterministic Peer Connections ({minUid}__{maxUid})
+      match /connections/{connectionId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidPairId(connectionId) &&
+          belongsToUniversity(institutionId) &&
+          (isUniversityAdmin(institutionId) || (resource != null && request.auth.uid in existing().participantUids));
+        allow list: if isValidInstitutionId(institutionId) && belongsToUniversity(institutionId) &&
+          (request.auth.uid in existing().participantUids || isUniversityAdmin(institutionId));
+        allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidPairId(connectionId) &&
+          belongsToUniversity(institutionId) && isValidConnection(incoming()) &&
+          (connectionId == incoming().fromUid + '__' + incoming().toUid ||
+            connectionId == incoming().toUid + '__' + incoming().fromUid) &&
+          incoming().fromUid == request.auth.uid &&
           incoming().createdAt == request.time &&
-          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
-          (isAdmin() || request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids);
-        allow update: if false;
-        allow delete: if isVerifiedUser() && isValidId(conversationId) && isValidId(messageId) &&
-          (existing().senderUid == request.auth.uid || isAdmin());
+          incoming().updatedAt == request.time && (
+            incoming().status == 'pending' ||
+            isUniversityAdmin(institutionId)
+          );
+        allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidPairId(connectionId) &&
+          belongsToUniversity(institutionId) && isValidConnection(incoming()) &&
+          incoming().fromUid == existing().fromUid &&
+          incoming().toUid == existing().toUid &&
+          incoming().participantUids == existing().participantUids &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isUniversityAdmin(institutionId) ||
+            (existing().toUid == request.auth.uid &&
+              existing().status == 'pending' &&
+              incoming().status == 'connected' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          );
+        allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidPairId(connectionId) &&
+          belongsToUniversity(institutionId) &&
+          (request.auth.uid in existing().participantUids || isUniversityAdmin(institutionId));
       }
-    }
 
-    match /opportunities/{opportunityId} {
-      allow get: if isSignedIn() && isValidId(opportunityId) &&
-        (isAdmin() || (resource != null && existing().visibility == 'campus'));
-      allow list: if isSignedIn() && existing().visibility == 'campus';
-      allow create: if isVerifiedUser() && isValidId(opportunityId) && isValidOpportunity(incoming()) &&
-        incoming().authorUid == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser() && isValidId(opportunityId) && isValidOpportunity(incoming()) &&
-        incoming().authorUid == existing().authorUid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (existing().authorUid == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'category', 'closesLabel', 'title', 'description', 'organizer',
-              'location', 'requirements', 'authorName', 'updatedAt'
-            ]))
-        );
-      allow delete: if isVerifiedUser() && isValidId(opportunityId) &&
-        (existing().authorUid == request.auth.uid || isAdmin());
+      // Connection-Gated 1:1 Direct Conversations & Messages
+      match /conversations/{conversationId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(conversationId) &&
+          belongsToUniversity(institutionId) &&
+          (isUniversityAdmin(institutionId) || (resource != null && request.auth.uid in existing().participantUids));
+        allow list: if isValidInstitutionId(institutionId) && belongsToUniversity(institutionId) &&
+          (request.auth.uid in existing().participantUids || isUniversityAdmin(institutionId));
+        allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(conversationId) &&
+          belongsToUniversity(institutionId) && isValidConversation(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().participantUids.size() == 2 &&
+          request.auth.uid in incoming().participantUids &&
+          (incoming().connectionPairId == incoming().participantUids[0] + '__' + incoming().participantUids[1] ||
+            incoming().connectionPairId == incoming().participantUids[1] + '__' + incoming().participantUids[0]) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isConnectedPair(institutionId, incoming().connectionPairId);
+        allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(conversationId) &&
+          belongsToUniversity(institutionId) && isValidConversation(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().connectionPairId == existing().connectionPairId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          request.auth.uid in existing().participantUids &&
+          incoming().participantUids == existing().participantUids &&
+          isConnectedPair(institutionId, existing().connectionPairId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastTime', 'sharedFiles', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(conversationId) &&
+          belongsToUniversity(institutionId) &&
+          (existing().createdBy == request.auth.uid || isUniversityAdmin(institutionId));
+
+        match /messages/{messageId} {
+          allow get: if isValidInstitutionId(institutionId) && isValidId(conversationId) && isValidId(messageId) &&
+            belongsToUniversity(institutionId) &&
+            (isUniversityAdmin(institutionId) ||
+              (exists(/databases/$(database)/documents/universities/$(institutionId)/conversations/$(conversationId)) &&
+                request.auth.uid in get(/databases/$(database)/documents/universities/$(institutionId)/conversations/$(conversationId)).data.participantUids));
+          allow list: if isValidInstitutionId(institutionId) && isValidId(conversationId) &&
+            belongsToUniversity(institutionId) &&
+            (isUniversityAdmin(institutionId) ||
+              (exists(/databases/$(database)/documents/universities/$(institutionId)/conversations/$(conversationId)) &&
+                request.auth.uid in get(/databases/$(database)/documents/universities/$(institutionId)/conversations/$(conversationId)).data.participantUids));
+          allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(conversationId) && isValidId(messageId) &&
+            belongsToUniversity(institutionId) && isValidDirectMessage(incoming()) &&
+            incoming().conversationId == conversationId &&
+            incoming().senderUid == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            exists(/databases/$(database)/documents/universities/$(institutionId)/conversations/$(conversationId)) &&
+            request.auth.uid in get(/databases/$(database)/documents/universities/$(institutionId)/conversations/$(conversationId)).data.participantUids &&
+            isConnectedPair(
+              institutionId,
+              get(/databases/$(database)/documents/universities/$(institutionId)/conversations/$(conversationId)).data.connectionPairId
+            );
+          allow update: if false;
+          allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(conversationId) && isValidId(messageId) &&
+            belongsToUniversity(institutionId) &&
+            (existing().senderUid == request.auth.uid || isUniversityAdmin(institutionId));
+        }
+      }
+
+      // University-Isolated Opportunities
+      match /opportunities/{opportunityId} {
+        allow get: if isValidInstitutionId(institutionId) && isValidId(opportunityId) &&
+          belongsToUniversity(institutionId) &&
+          (isUniversityAdmin(institutionId) || (resource != null && existing().visibility == 'campus'));
+        allow list: if isValidInstitutionId(institutionId) &&
+          belongsToUniversity(institutionId) && existing().visibility == 'campus';
+        allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(opportunityId) &&
+          belongsToUniversity(institutionId) && isValidOpportunity(incoming()) &&
+          incoming().authorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(opportunityId) &&
+          belongsToUniversity(institutionId) && isValidOpportunity(incoming()) &&
+          incoming().authorUid == existing().authorUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isUniversityAdmin(institutionId) ||
+            (existing().authorUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'category', 'closesLabel', 'title', 'description', 'organizer',
+                'location', 'requirements', 'authorName', 'updatedAt'
+              ]))
+          );
+        allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(opportunityId) &&
+          belongsToUniversity(institutionId) &&
+          (existing().authorUid == request.auth.uid || isUniversityAdmin(institutionId));
+      }
     }
   }
 }

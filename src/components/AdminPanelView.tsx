@@ -1,16 +1,24 @@
 import { useState } from 'react';
-import { ClubItem, PageRoute, ResourceItem, UserProfile } from '../data/campusData';
+import { ClubItem, Institution, PageRoute, ResourceItem, UserProfile } from '../data/campusData';
 import {
+  AdminEntry,
+  AdminRequestRecord,
   approveOrRejectResource,
   createClubByAdmin,
+  decideAdminRequest,
   decideVerification,
   deleteResource,
+  revokeUniversityAdmin,
   saveResource,
   updateClubManagerByAdmin,
   VerificationRecord,
 } from '../lib/campusFirestore';
 
 interface AdminPanelViewProps {
+  activeInstitution: Institution;
+  institutions: Institution[];
+  isSuperAdmin: boolean;
+  onSelectInstitution: (instId: string) => void;
   adminUid: string;
   adminName: string;
   adminEmail: string;
@@ -18,11 +26,17 @@ interface AdminPanelViewProps {
   verifications: VerificationRecord[];
   resources: ResourceItem[];
   clubs: ClubItem[];
+  adminRequests: AdminRequestRecord[];
+  campusAdmins: AdminEntry[];
   onSignOut: () => void;
   onNavigate: (route: PageRoute, opts?: { clubId?: string }) => void;
 }
 
 export function AdminPanelView({
+  activeInstitution,
+  institutions,
+  isSuperAdmin,
+  onSelectInstitution,
   adminUid,
   adminName,
   adminEmail,
@@ -30,16 +44,21 @@ export function AdminPanelView({
   verifications,
   resources,
   clubs,
+  adminRequests,
+  campusAdmins,
   onSignOut,
   onNavigate,
 }: AdminPanelViewProps) {
+  const instId = activeInstitution.id;
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   // Publish resource/test form
   const [contentKind, setContentKind] = useState<'Resource' | 'Test'>('Resource');
   const [targetYear, setTargetYear] = useState<'1st Year' | '2nd Year' | '3rd Year' | '4th Year'>('3rd Year');
-  const [departmentCourse, setDepartmentCourse] = useState('CSE • CS-501');
+  const [departmentCourse, setDepartmentCourse] = useState(
+    instId === 'nitd' ? 'CSE • CS-301' : 'CSE • CS-501'
+  );
   const [publishTitle, setPublishTitle] = useState('');
   const [attachmentLabel, setAttachmentLabel] = useState('PDF / Quiz Bank');
   const [publishing, setPublishing] = useState(false);
@@ -55,7 +74,9 @@ export function AdminPanelView({
   const [editingClubId, setEditingClubId] = useState<string | null>(null);
   const [editManagerUid, setEditManagerUid] = useState(adminUid);
   const [inspectingModId, setInspectingModId] = useState<string | null>(null);
+  const [processingAdminReqUid, setProcessingAdminReqUid] = useState<string | null>(null);
 
+  const pendingAdminRequests = adminRequests.filter((r) => r.status === 'pending');
   const pendingVerifications = verifications.filter((v) => v.status === 'pending');
   const pendingResources = resources.filter((r) => r.status === 'pending');
   const publishedByAdmin = resources.filter((r) => r.status === 'published' || r.status === 'approved');
@@ -63,18 +84,48 @@ export function AdminPanelView({
 
   const managerOptions = members.map((m) => ({
     uid: m.id,
-    label: `${m.name} (${m.departmentCode} • ${m.currentYear})`,
+    label: `${m.name} (${m.departmentCode} • ${m.role === 'Faculty' ? 'Faculty' : m.currentYear})`,
   }));
 
   const showBanner = (msg: string) => {
     setStatusBanner(msg);
-    setTimeout(() => setStatusBanner(null), 3500);
+    setTimeout(() => setStatusBanner(null), 4000);
+  };
+
+  const handleAdminRequestDecision = async (
+    req: AdminRequestRecord,
+    decision: 'approved' | 'rejected'
+  ) => {
+    setErrorMsg(null);
+    setProcessingAdminReqUid(req.uid);
+    try {
+      await decideAdminRequest(instId, adminUid, req, decision);
+      showBanner(
+        decision === 'approved'
+          ? `Approved ${req.name} as a Teacher / Campus Admin for ${activeInstitution.shortName}.`
+          : `Declined admin request from ${req.name}.`
+      );
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not update teacher admin request.');
+    } finally {
+      setProcessingAdminReqUid(null);
+    }
+  };
+
+  const handleRevokeAdmin = async (entry: AdminEntry) => {
+    setErrorMsg(null);
+    try {
+      await revokeUniversityAdmin(instId, entry.uid);
+      showBanner(`Revoked admin role for ${entry.name} at ${activeInstitution.shortName}.`);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not revoke admin access.');
+    }
   };
 
   const handleVerificationDecision = async (ver: VerificationRecord, decision: 'approved' | 'rejected') => {
     setErrorMsg(null);
     try {
-      await decideVerification(ver, decision);
+      await decideVerification(instId, ver, decision);
       showBanner(
         decision === 'approved'
           ? `Approved verification for ${ver.studentName}.`
@@ -88,10 +139,10 @@ export function AdminPanelView({
   const handleModerationDecision = async (res: ResourceItem, decision: 'approved' | 'rejected') => {
     setErrorMsg(null);
     try {
-      await approveOrRejectResource(res.id, decision, res.uploaderUid, res.title);
+      await approveOrRejectResource(instId, res.id, decision, res.uploaderUid, res.title);
       showBanner(
         decision === 'approved'
-          ? `Published "${res.title}" to Resource Library.`
+          ? `Published "${res.title}" to ${activeInstitution.shortName} Resource Library.`
           : `Marked "${res.title}" as rejected.`
       );
     } catch (err: unknown) {
@@ -106,12 +157,13 @@ export function AdminPanelView({
     setPublishing(true);
     try {
       await saveResource(
+        instId,
         adminUid,
         adminName,
         true,
         {
           title: publishTitle.trim(),
-          meta: `${targetYear} • ${departmentCourse} • Published by Campus Admin`,
+          meta: `${targetYear} • ${departmentCourse} • Published by ${activeInstitution.shortName} Admin`,
           year: targetYear,
           type: contentKind === 'Test' ? 'Practice Tests' : 'Notes',
           badgeType: contentKind === 'Test' ? 'Practice Test' : 'Resource',
@@ -119,11 +171,11 @@ export function AdminPanelView({
           statusVariant: 'navy',
           icon: contentKind === 'Test' ? 'quiz' : 'menu_book',
           courseCode: departmentCourse.split('•').pop()?.trim() || 'CS-501',
-          summary: `Published by Campus Admin for ${targetYear} students (${attachmentLabel.trim() || 'Campus material'}).`,
+          summary: `Published by ${activeInstitution.shortName} Faculty Admin for ${targetYear} students (${attachmentLabel.trim() || 'Campus material'}).`,
         },
         { publishDirect: true }
       );
-      showBanner(`Published "${publishTitle.trim()}" for ${targetYear} students.`);
+      showBanner(`Published "${publishTitle.trim()}" for ${activeInstitution.shortName} ${targetYear} students.`);
       setPublishTitle('');
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not publish item.');
@@ -140,12 +192,12 @@ export function AdminPanelView({
     try {
       const selectedOption = managerOptions.find((m) => m.uid === clubManagerUid);
       const leadLabel = selectedOption?.label || `${adminName} (Admin)`;
-      await createClubByAdmin(adminUid, {
+      await createClubByAdmin(instId, adminUid, {
         name: clubName.trim(),
         category: clubCategory,
         description:
           clubDescription.trim() ||
-          `Official campus ${clubCategory.toLowerCase()} led by Student Manager ${leadLabel}.`,
+          `Official ${activeInstitution.shortName} ${clubCategory.toLowerCase()} led by Student Manager ${leadLabel}.`,
         leadManager: leadLabel,
         managerUid: clubManagerUid || adminUid,
         icon: clubCategory.includes('Hardware')
@@ -154,7 +206,7 @@ export function AdminPanelView({
             ? 'palette'
             : 'groups',
       });
-      showBanner(`Created "${clubName.trim()}" and delegated manager role to ${leadLabel}.`);
+      showBanner(`Created "${clubName.trim()}" in ${activeInstitution.shortName} and assigned manager ${leadLabel}.`);
       setClubName('');
       setClubDescription('');
     } catch (err: unknown) {
@@ -169,9 +221,9 @@ export function AdminPanelView({
     try {
       const selectedOption = managerOptions.find((m) => m.uid === editManagerUid);
       const leadLabel = selectedOption?.label || `${adminName} (Admin)`;
-      await updateClubManagerByAdmin(clubId, leadLabel, editManagerUid || adminUid);
+      await updateClubManagerByAdmin(instId, clubId, leadLabel, editManagerUid || adminUid);
       setEditingClubId(null);
-      showBanner(`Updated club Student Manager to ${leadLabel}.`);
+      showBanner(`Updated club Student Manager to ${leadLabel}. They can now post official club announcements.`);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not update Student Manager.');
     }
@@ -194,17 +246,40 @@ export function AdminPanelView({
             </svg>
             <span className="font-title text-title-lg text-on-navy-900 tracking-tight">unisphere</span>
           </button>
-          <div className="w-full flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded bg-navy-800 text-on-navy-900">
-            <div className="flex items-center gap-gutter-sm min-w-0">
-              <span className="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-sky-400 text-on-sky-400 font-label text-label-md shrink-0">
-                BC
-              </span>
-              <div className="flex flex-col items-start min-w-0">
-                <span className="font-title text-title-sm text-on-navy-900 leading-tight">BCET</span>
-                <span className="font-label text-label-md text-ice-200 truncate">Durgapur Campus</span>
+
+          {isSuperAdmin ? (
+            <div className="flex flex-col gap-1.5">
+              <span className="px-1 font-label text-label-md text-ice-200">Super-Admin Campus</span>
+              <select
+                aria-label="Switch active university database"
+                value={activeInstitution.id}
+                onChange={(e) => onSelectInstitution(e.target.value)}
+                className="w-full px-gutter-sm py-2 rounded bg-navy-800 border border-light-primary text-on-navy-900 font-title text-title-sm cursor-pointer"
+              >
+                {institutions.map((inst) => (
+                  <option key={inst.id} value={inst.id}>
+                    {inst.shortName} • {inst.campus}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="w-full flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded bg-navy-800 text-on-navy-900">
+              <div className="flex items-center gap-gutter-sm min-w-0">
+                <span className="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-sky-400 text-on-sky-400 font-label text-label-md shrink-0">
+                  {activeInstitution.code}
+                </span>
+                <div className="flex flex-col items-start min-w-0">
+                  <span className="font-title text-title-sm text-on-navy-900 leading-tight truncate">
+                    {activeInstitution.shortName}
+                  </span>
+                  <span className="font-label text-label-md text-ice-200 truncate">
+                    {activeInstitution.campus}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
 
         <nav aria-label="Admin navigation" className="flex-1 p-gutter-md flex flex-col gap-gutter-lg overflow-y-auto">
@@ -257,7 +332,7 @@ export function AdminPanelView({
 
         <div className="p-gutter-md border-t border-navy-800 flex items-center gap-gutter-sm">
           <div className="w-9 h-9 rounded-full bg-sky-400 text-on-sky-400 flex items-center justify-center font-label text-label-md shrink-0">
-            AD
+            {isSuperAdmin ? 'SA' : 'FA'}
           </div>
           <div className="flex flex-col min-w-0">
             <span className="font-title text-title-sm text-on-navy-900 truncate">{adminName}</span>
@@ -267,25 +342,42 @@ export function AdminPanelView({
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-20 bg-light-surface border-b border-light-outline-variant px-gutter-md lg:px-gutter-xl py-3.5 flex items-center justify-between gap-gutter-md">
+        <header className="sticky top-0 z-20 bg-light-surface border-b border-light-outline-variant px-gutter-md lg:px-gutter-xl py-3.5 flex flex-wrap items-center justify-between gap-gutter-md">
           <div className="flex flex-wrap items-center gap-gutter-sm">
-            <span className="font-title text-title-md text-navy-900">BCET Administration</span>
-            <span className="px-2.5 py-0.5 rounded-full bg-soft-blue text-on-soft-blue font-label text-label-md">
-              Verified Admin
+            <span className="font-title text-title-md text-navy-900">
+              {activeInstitution.shortName} Administration
             </span>
+            <span className="text-light-outline-variant" aria-hidden="true">•</span>
+            <span className="font-label text-label-md text-light-primary">
+              {isSuperAdmin ? 'Global Super-Admin' : 'Verified Teacher Admin'}
+            </span>
+            {isSuperAdmin && (
+              <select
+                aria-label="Switch university in header"
+                value={activeInstitution.id}
+                onChange={(e) => onSelectInstitution(e.target.value)}
+                className="lg:hidden px-2.5 py-1 rounded bg-light-surface-container-low border border-light-outline-variant text-body-sm text-navy-900"
+              >
+                {institutions.map((inst) => (
+                  <option key={inst.id} value={inst.id}>
+                    {inst.shortName}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
           <div className="flex items-center gap-gutter-md">
             <button
               type="button"
               onClick={() => onNavigate('dashboard')}
-              className="text-light-primary font-label text-label-md hover:underline cursor-pointer"
+              className="text-light-primary font-label text-label-md hover:underline cursor-pointer whitespace-nowrap"
             >
-              Student view
+              Campus workspace
             </button>
             <button
               type="button"
               onClick={onSignOut}
-              className="text-danger font-label text-label-md hover:underline cursor-pointer"
+              className="text-danger font-label text-label-md hover:underline cursor-pointer whitespace-nowrap"
             >
               Sign out
             </button>
@@ -294,9 +386,11 @@ export function AdminPanelView({
 
         <main className="flex-1 p-gutter-md lg:p-gutter-xl pb-24 lg:pb-gutter-xl max-w-7xl w-full mx-auto flex flex-col gap-gutter-lg">
           <div className="flex flex-col gap-gutter-xs">
-            <h1 className="font-headline text-headline-lg text-navy-900">Admin Panel</h1>
+            <h1 className="font-headline text-headline-lg text-navy-900">
+              {activeInstitution.fullName} — Admin Panel
+            </h1>
             <p className="font-body text-body-md text-light-on-surface-variant">
-              Verifications, year-wise resources &amp; tests, club creation, and student manager delegation
+              Isolated campus governance: teacher onboarding approvals, student verifications, resources, and club management.
             </p>
           </div>
 
@@ -315,26 +409,32 @@ export function AdminPanelView({
           )}
 
           {/* Overview Metrics */}
-          <section className="grid grid-cols-2 lg:grid-cols-4 gap-gutter-md">
-            <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-md shadow-sm flex flex-col gap-1">
-              <span className="font-label text-label-md text-light-on-surface-variant">Pending verifications</span>
+          <section className="grid grid-cols-2 lg:grid-cols-5 gap-gutter-md">
+            <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-1">
+              <span className="font-label text-label-md text-light-on-surface-variant">Teacher admin requests</span>
+              <span className="font-headline text-headline-md text-light-primary tabular-nums">
+                {pendingAdminRequests.length}
+              </span>
+            </article>
+            <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-1">
+              <span className="font-label text-label-md text-light-on-surface-variant">Student verifications</span>
               <span className="font-headline text-headline-md text-navy-900 tabular-nums">
                 {pendingVerifications.length}
               </span>
             </article>
-            <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-md shadow-sm flex flex-col gap-1">
+            <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-1">
               <span className="font-label text-label-md text-light-on-surface-variant">Resource queue</span>
               <span className="font-headline text-headline-md text-navy-900 tabular-nums">
                 {pendingResources.length}
               </span>
             </article>
-            <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-md shadow-sm flex flex-col gap-1">
+            <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-1">
               <span className="font-label text-label-md text-light-on-surface-variant">Active clubs</span>
               <span className="font-headline text-headline-md text-navy-900 tabular-nums">
                 {clubs.length}
               </span>
             </article>
-            <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-md shadow-sm flex flex-col gap-1">
+            <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-1">
               <span className="font-label text-label-md text-light-on-surface-variant">Verified members</span>
               <span className="font-headline text-headline-md text-on-success-container tabular-nums">
                 {verifiedMemberCount}
@@ -342,13 +442,129 @@ export function AdminPanelView({
             </article>
           </section>
 
+          {/* Teacher & Admin Onboarding Approvals + Approved Teachers Roster */}
+          <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+            <article className="lg:col-span-7 bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+              <div className="flex flex-col gap-1 border-b border-light-outline-variant pb-gutter-sm">
+                <h2 className="font-title text-title-lg text-navy-900">
+                  Teacher &amp; Admin onboarding requests
+                </h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant">
+                  Approve new teachers applying for {activeInstitution.shortName} administrator privileges. Approved teachers gain full admin access to {activeInstitution.shortName} only.
+                </p>
+              </div>
+
+              {adminRequests.length === 0 ? (
+                <p className="font-body text-body-sm text-light-on-surface-variant py-3">
+                  No teacher onboarding applications for {activeInstitution.shortName} yet. New faculty members can apply from the Teacher / Admin Portal.
+                </p>
+              ) : (
+                <div className="flex flex-col divide-y divide-light-outline-variant">
+                  {adminRequests.map((req) => (
+                    <div
+                      key={req.uid}
+                      className="py-3.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm"
+                    >
+                      <div className="flex flex-col gap-0.5 min-w-0">
+                        <span className="font-title text-title-sm text-navy-900">
+                          {req.name} • {req.designation}
+                        </span>
+                        <span className="font-body text-body-sm text-light-on-surface-variant truncate">
+                          {req.department} • Faculty ID: {req.employeeId}
+                        </span>
+                        <span className="font-body text-body-sm text-light-on-surface-variant truncate">
+                          {req.email}
+                        </span>
+                      </div>
+                      {req.status === 'pending' ? (
+                        <div className="flex items-center gap-gutter-xs shrink-0">
+                          <button
+                            type="button"
+                            disabled={processingAdminReqUid === req.uid}
+                            onClick={() => void handleAdminRequestDecision(req, 'approved')}
+                            className="px-3 py-1.5 rounded bg-success text-on-success font-label text-label-md hover:opacity-90 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                          >
+                            Approve as Admin
+                          </button>
+                          <button
+                            type="button"
+                            disabled={processingAdminReqUid === req.uid}
+                            onClick={() => void handleAdminRequestDecision(req, 'rejected')}
+                            className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      ) : (
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full font-label text-label-md shrink-0 ${
+                            req.status === 'approved'
+                              ? 'bg-success-container text-on-success-container'
+                              : 'bg-danger-container text-on-danger-container'
+                          }`}
+                        >
+                          {req.status === 'approved' ? 'Approved' : 'Declined'}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </article>
+
+            <article className="lg:col-span-5 bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+              <div className="flex flex-col gap-1 border-b border-light-outline-variant pb-gutter-sm">
+                <h2 className="font-title text-title-lg text-navy-900">
+                  Approved {activeInstitution.shortName} admins
+                </h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant">
+                  Teachers with active administrator permissions for {activeInstitution.shortName}.
+                </p>
+              </div>
+              {campusAdmins.length === 0 ? (
+                <p className="font-body text-body-sm text-light-on-surface-variant py-3">
+                  No additional university admins approved yet. Global Super-Admin manages this campus until teachers are approved.
+                </p>
+              ) : (
+                <div className="flex flex-col divide-y divide-light-outline-variant">
+                  {campusAdmins.map((entry) => (
+                    <div key={entry.uid} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-2">
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-title text-title-sm text-navy-900 truncate">
+                          {entry.name}
+                        </span>
+                        <span className="font-body text-body-sm text-light-on-surface-variant truncate">
+                          {entry.designation} • {entry.department}
+                        </span>
+                        <span className="font-body text-body-sm text-light-on-surface-variant truncate">
+                          {entry.email}
+                        </span>
+                      </div>
+                      {entry.uid !== adminUid ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleRevokeAdmin(entry)}
+                          className="px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container cursor-pointer shrink-0 whitespace-nowrap"
+                        >
+                          Revoke
+                        </button>
+                      ) : (
+                        <span className="font-label text-label-md text-light-primary shrink-0">You</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </article>
+          </section>
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
-            {/* Pending User Verifications */}
-            <article className="lg:col-span-7 bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
-              <h2 className="font-title text-title-lg text-navy-900">User verifications</h2>
+            {/* Pending Student Verifications */}
+            <article className="lg:col-span-7 bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+              <h2 className="font-title text-title-lg text-navy-900">Student ID verifications</h2>
               {verifications.length === 0 ? (
                 <p className="font-body text-body-sm text-light-on-surface-variant py-3">
-                  No verification requests in the queue.
+                  No student verification requests in the queue.
                 </p>
               ) : (
                 <div className="flex flex-col divide-y divide-light-outline-variant">
@@ -370,14 +586,14 @@ export function AdminPanelView({
                           <button
                             type="button"
                             onClick={() => void handleVerificationDecision(ver, 'approved')}
-                            className="px-3 py-1.5 rounded bg-success text-on-success font-label text-label-md hover:opacity-90 cursor-pointer"
+                            className="px-3 py-1.5 rounded bg-success text-on-success font-label text-label-md hover:opacity-90 cursor-pointer whitespace-nowrap"
                           >
                             Approve
                           </button>
                           <button
                             type="button"
                             onClick={() => void handleVerificationDecision(ver, 'rejected')}
-                            className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container cursor-pointer"
+                            className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container cursor-pointer whitespace-nowrap"
                           >
                             Reject
                           </button>
@@ -400,11 +616,11 @@ export function AdminPanelView({
             </article>
 
             {/* Resource Moderation Queue */}
-            <article className="lg:col-span-5 bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
+            <article className="lg:col-span-5 bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
               <h2 className="font-title text-title-lg text-navy-900">Resource moderation queue</h2>
               {pendingResources.length === 0 ? (
                 <p className="font-body text-body-sm text-light-on-surface-variant py-3">
-                  All student uploads have been reviewed. New student submissions appear here automatically.
+                  All student uploads have been reviewed. New submissions appear here automatically.
                 </p>
               ) : (
                 <div className="flex flex-col gap-gutter-sm">
@@ -424,21 +640,21 @@ export function AdminPanelView({
                         <button
                           type="button"
                           onClick={() => void handleModerationDecision(item, 'approved')}
-                          className="px-2.5 py-1 rounded bg-light-primary text-light-on-primary font-label text-label-md hover:bg-navy-900 cursor-pointer"
+                          className="px-2.5 py-1 rounded bg-light-primary text-light-on-primary font-label text-label-md hover:bg-navy-900 cursor-pointer whitespace-nowrap"
                         >
                           Publish
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleModerationDecision(item, 'rejected')}
-                          className="px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container cursor-pointer"
+                          className="px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container cursor-pointer whitespace-nowrap"
                         >
                           Reject
                         </button>
                         <button
                           type="button"
                           onClick={() => setInspectingModId((cur) => (cur === item.id ? null : item.id))}
-                          className="px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-md hover:bg-soft-blue cursor-pointer"
+                          className="px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-md hover:bg-soft-blue cursor-pointer whitespace-nowrap"
                         >
                           {inspectingModId === item.id ? 'Hide' : 'Inspect'}
                         </button>
@@ -451,17 +667,14 @@ export function AdminPanelView({
           </div>
 
           {/* Publish Resources & Tests */}
-          <section className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-lg">
+          <section className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-lg">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm border-b border-light-outline-variant pb-gutter-md">
               <div className="flex flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-gutter-sm">
-                  <h2 className="font-title text-title-lg text-navy-900">Publish resources &amp; tests by year</h2>
-                  <span className="px-2.5 py-0.5 rounded-full bg-soft-blue text-on-soft-blue font-label text-label-md">
-                    All Years (1st–4th)
-                  </span>
-                </div>
+                <h2 className="font-title text-title-lg text-navy-900">
+                  Publish {activeInstitution.shortName} resources &amp; tests by year
+                </h2>
                 <p className="font-body text-body-sm text-light-on-surface-variant">
-                  Add study materials, question banks, or scheduled practice tests directly to the live Resource Library.
+                  Add study materials, question banks, or scheduled practice tests directly to {activeInstitution.shortName}&apos;s Resource Library.
                 </p>
               </div>
             </div>
@@ -477,7 +690,7 @@ export function AdminPanelView({
                     <button
                       type="button"
                       onClick={() => setContentKind('Resource')}
-                      className={`px-3 py-2 rounded font-label text-label-md flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      className={`px-3 py-2 rounded font-label text-label-md flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                         contentKind === 'Resource'
                           ? 'bg-light-primary text-light-on-primary'
                           : 'bg-light-surface border border-light-outline-variant text-navy-900 hover:bg-soft-blue'
@@ -489,7 +702,7 @@ export function AdminPanelView({
                     <button
                       type="button"
                       onClick={() => setContentKind('Test')}
-                      className={`px-3 py-2 rounded font-label text-label-md flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      className={`px-3 py-2 rounded font-label text-label-md flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                         contentKind === 'Test'
                           ? 'bg-light-primary text-light-on-primary'
                           : 'bg-light-surface border border-light-outline-variant text-navy-900 hover:bg-soft-blue'
@@ -554,7 +767,7 @@ export function AdminPanelView({
                   <button
                     type="submit"
                     disabled={publishing}
-                    className="px-gutter-md py-2 rounded bg-light-primary text-light-on-primary hover:bg-navy-900 font-label text-label-lg flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer"
+                    className="px-gutter-md py-2 rounded bg-light-primary text-light-on-primary hover:bg-navy-900 font-label text-label-lg flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer whitespace-nowrap"
                   >
                     <span className="material-symbols-outlined text-title-md" aria-hidden="true">publish</span>
                     <span>{publishing ? 'Publishing...' : 'Publish item'}</span>
@@ -575,14 +788,14 @@ export function AdminPanelView({
                         <button
                           type="button"
                           onClick={() => onNavigate('resources')}
-                          className="px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-md hover:bg-soft-blue cursor-pointer"
+                          className="px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-md hover:bg-soft-blue cursor-pointer whitespace-nowrap"
                         >
                           View
                         </button>
                         <button
                           type="button"
-                          onClick={() => void deleteResource(item.id)}
-                          className="px-2 py-1 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container cursor-pointer"
+                          onClick={() => void deleteResource(instId, item.id)}
+                          className="px-2 py-1 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container cursor-pointer whitespace-nowrap"
                         >
                           Remove
                         </button>
@@ -600,17 +813,14 @@ export function AdminPanelView({
           </section>
 
           {/* Admin-Only Club Creation & Student Manager Delegation */}
-          <section className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-lg">
+          <section className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-lg">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm border-b border-light-outline-variant pb-gutter-md">
               <div className="flex flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-gutter-sm">
-                  <h2 className="font-title text-title-lg text-navy-900">Clubs &amp; student managers</h2>
-                  <span className="px-2.5 py-0.5 rounded-full bg-navy-900 text-on-navy-900 font-label text-label-md">
-                    Admin Only
-                  </span>
-                </div>
+                <h2 className="font-title text-title-lg text-navy-900">
+                  {activeInstitution.shortName} clubs &amp; student managers
+                </h2>
                 <p className="font-body text-body-sm text-light-on-surface-variant">
-                  Create clubs and assign a Student Manager who can edit club details and create discussion sub-groups.
+                  Create clubs and assign a Student Manager who can post official club announcements, edit club details, and create discussion sub-groups.
                 </p>
               </div>
             </div>
@@ -679,7 +889,7 @@ export function AdminPanelView({
                 <button
                   type="submit"
                   disabled={creatingClub}
-                  className="px-gutter-md py-2 rounded bg-light-primary text-light-on-primary hover:bg-navy-900 font-label text-label-lg flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer"
+                  className="px-gutter-md py-2 rounded bg-light-primary text-light-on-primary hover:bg-navy-900 font-label text-label-lg flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer whitespace-nowrap"
                 >
                   <span className="material-symbols-outlined text-title-md" aria-hidden="true">add_circle</span>
                   <span>{creatingClub ? 'Creating...' : 'Create club & assign manager'}</span>
@@ -693,12 +903,7 @@ export function AdminPanelView({
                     <div key={club.id} className="py-3.5 flex flex-col gap-2">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm">
                         <div className="flex flex-col gap-1">
-                          <div className="flex flex-wrap items-center gap-gutter-xs">
-                            <span className="font-title text-title-sm text-navy-900">{club.name}</span>
-                            <span className="px-2 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-md">
-                              Student Manager Assigned
-                            </span>
-                          </div>
+                          <span className="font-title text-title-sm text-navy-900">{club.name}</span>
                           <span className="font-body text-body-sm text-light-on-surface-variant">
                             {club.memberCount} member{club.memberCount === 1 ? '' : 's'} • Manager: {club.leadManager}
                           </span>
@@ -710,14 +915,14 @@ export function AdminPanelView({
                               setEditingClubId(editingClubId === club.id ? null : club.id);
                               setEditManagerUid(club.managerUid || adminUid);
                             }}
-                            className="px-2.5 py-1.5 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-md hover:bg-soft-blue cursor-pointer"
+                            className="px-2.5 py-1.5 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-md hover:bg-soft-blue cursor-pointer whitespace-nowrap"
                           >
                             Change manager
                           </button>
                           <button
                             type="button"
                             onClick={() => onNavigate('club-detail', { clubId: club.id })}
-                            className="px-2.5 py-1.5 rounded bg-soft-blue text-on-soft-blue font-label text-label-md hover:opacity-90 cursor-pointer"
+                            className="px-2.5 py-1.5 rounded bg-soft-blue text-on-soft-blue font-label text-label-md hover:opacity-90 cursor-pointer whitespace-nowrap"
                           >
                             Manage
                           </button>
@@ -741,7 +946,7 @@ export function AdminPanelView({
                           <button
                             type="button"
                             onClick={() => void handleSaveManagerChange(club.id)}
-                            className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
+                            className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer whitespace-nowrap"
                           >
                             Save
                           </button>
@@ -751,7 +956,7 @@ export function AdminPanelView({
                   ))}
                   {clubs.length === 0 && (
                     <p className="py-4 font-body text-body-sm text-light-on-surface-variant">
-                      No clubs created yet.
+                      No clubs created yet in {activeInstitution.shortName}.
                     </p>
                   )}
                 </div>

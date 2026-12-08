@@ -15,6 +15,8 @@ interface AppShellProps {
   activeRoute: PageRoute;
   onNavigate: (route: PageRoute, opts?: { memberId?: string; clubId?: string; aiPrompt?: string }) => void;
   currentUser: UserProfile;
+  isAdmin: boolean;
+  isSuperAdmin: boolean;
   institutions: Institution[];
   activeInstitution: Institution;
   onSelectInstitution: (inst: Institution) => void;
@@ -35,6 +37,8 @@ export function AppShell({
   activeRoute,
   onNavigate,
   currentUser,
+  isAdmin,
+  isSuperAdmin,
   institutions,
   activeInstitution,
   onSelectInstitution,
@@ -157,62 +161,88 @@ export function AppShell({
             <span className="font-title text-title-lg text-on-navy-900 tracking-tight">unisphere</span>
           </button>
 
-          {/* Institution Switcher */}
+          {/* Institution Switcher (Super-Admin only) or Isolated Campus Badge */}
           <div className="relative">
-            <button
-              type="button"
-              onClick={() => setInstMenuOpen((v) => !v)}
-              aria-label={`Switch institution, currently ${activeInstitution.shortName}`}
-              className="w-full flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded bg-navy-800 hover:bg-light-primary text-on-navy-900 transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-            >
-              <div className="flex items-center gap-gutter-sm min-w-0">
-                <span className="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-sky-400 text-on-sky-400 font-label text-label-md shrink-0">
-                  {activeInstitution.code}
-                </span>
-                <div className="flex flex-col items-start min-w-0">
-                  <span className="font-title text-title-sm text-on-navy-900 leading-tight">
-                    {activeInstitution.shortName}
-                  </span>
-                  <span className="font-label text-label-md text-ice-200 truncate">
-                    {activeInstitution.campus}
-                  </span>
-                </div>
-              </div>
-              <span className="material-symbols-outlined text-title-md text-ice-200 shrink-0" aria-hidden="true">
-                unfold_more
-              </span>
-            </button>
-
-            {instMenuOpen && (
-              <div className="absolute left-0 right-0 mt-1.5 z-40 rounded-md bg-light-surface text-light-on-surface border border-light-outline-variant shadow-lg p-1.5 flex flex-col gap-1">
-                {institutions.map((inst) => (
-                  <button
-                    key={inst.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectInstitution(inst);
-                      setInstMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded text-left transition-colors ${
-                      inst.id === activeInstitution.id ? 'bg-soft-blue text-navy-900' : 'hover:bg-light-surface-container-low'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-navy-900 text-on-navy-900 font-label text-label-sm shrink-0">
-                        {inst.code}
+            {isSuperAdmin ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setInstMenuOpen((v) => !v)}
+                  aria-label={`Switch institution, currently ${activeInstitution.shortName}`}
+                  className="w-full flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded bg-navy-800 hover:bg-light-primary text-on-navy-900 transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer"
+                >
+                  <div className="flex items-center gap-gutter-sm min-w-0">
+                    <span className="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-sky-400 text-on-sky-400 font-label text-label-md shrink-0">
+                      {activeInstitution.code}
+                    </span>
+                    <div className="flex flex-col items-start min-w-0">
+                      <span className="font-title text-title-sm text-on-navy-900 leading-tight truncate">
+                        {activeInstitution.shortName}
                       </span>
-                      <div className="flex flex-col min-w-0">
-                        <span className="font-title text-title-sm text-navy-900 truncate">{inst.shortName}</span>
-                        <span className="font-label text-label-sm text-light-on-surface-variant truncate">{inst.campus}</span>
-                      </div>
+                      <span className="font-label text-label-md text-ice-200 truncate">
+                        {activeInstitution.campus}
+                      </span>
                     </div>
-                    {inst.id === activeInstitution.id && (
-                      <span className="material-symbols-outlined text-title-md text-light-primary" aria-hidden="true">
-                        check
-                      </span>
-                    )}
-                  </button>
-                ))}
+                  </div>
+                  <span className="material-symbols-outlined text-title-md text-ice-200 shrink-0" aria-hidden="true">
+                    unfold_more
+                  </span>
+                </button>
+
+                {instMenuOpen && (
+                  <div className="absolute left-0 right-0 mt-1.5 z-40 rounded-md bg-light-surface text-light-on-surface border border-light-outline-variant shadow-lg p-1.5 flex flex-col gap-1">
+                    {institutions.map((inst) => (
+                      <button
+                        key={inst.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectInstitution(inst);
+                          setInstMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded text-left transition-colors cursor-pointer ${
+                          inst.id === activeInstitution.id ? 'bg-soft-blue text-navy-900' : 'hover:bg-light-surface-container-low'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-navy-900 text-on-navy-900 font-label text-label-sm shrink-0">
+                            {inst.code}
+                          </span>
+                          <div className="flex flex-col min-w-0">
+                            <span className="font-title text-title-sm text-navy-900 truncate">{inst.shortName}</span>
+                            <span className="font-label text-label-sm text-light-on-surface-variant truncate">{inst.campus}</span>
+                          </div>
+                        </div>
+                        {inst.id === activeInstitution.id && (
+                          <span className="material-symbols-outlined text-title-md text-light-primary" aria-hidden="true">
+                            check
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div
+                title={`Isolated workspace for ${activeInstitution.fullName}`}
+                className="w-full flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded bg-navy-800 text-on-navy-900"
+              >
+                <div className="flex items-center gap-gutter-sm min-w-0">
+                  <span className="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-sky-400 text-on-sky-400 font-label text-label-md shrink-0">
+                    {activeInstitution.code}
+                  </span>
+                  <div className="flex flex-col items-start min-w-0">
+                    <span className="font-title text-title-sm text-on-navy-900 leading-tight truncate">
+                      {activeInstitution.shortName}
+                    </span>
+                    <span className="font-label text-label-md text-ice-200 truncate">
+                      {activeInstitution.campus}
+                    </span>
+                  </div>
+                </div>
+                <span className="material-symbols-outlined text-title-sm text-ice-200 shrink-0" aria-hidden="true">
+                  lock
+                </span>
               </div>
             )}
           </div>
@@ -448,7 +478,7 @@ export function AppShell({
                 >
                   admin_panel_settings
                 </span>
-                <span>Admin Panel</span>
+                <span>{isAdmin ? 'Admin Panel' : 'Teacher / Admin Portal'}</span>
               </span>
             </button>
           </div>
@@ -1083,7 +1113,7 @@ export function AppShell({
                 { route: 'profile' as PageRoute, icon: 'person', label: 'My Profile' },
                 { route: 'settings' as PageRoute, icon: 'settings', label: 'Settings' },
                 { route: 'states' as PageRoute, icon: 'layers', label: 'Workflow States' },
-                { route: 'admin' as PageRoute, icon: 'admin_panel_settings', label: 'Admin Panel' },
+                { route: 'admin' as PageRoute, icon: 'admin_panel_settings', label: isAdmin ? 'Admin Panel' : 'Teacher Portal' },
               ].map((item) => (
                 <button
                   key={item.route}

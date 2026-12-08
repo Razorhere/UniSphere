@@ -4,6 +4,7 @@ import {
   AssignmentItem,
   CalendarEvent,
   ChecklistTask,
+  ClubAnnouncement,
   ClubItem,
   ClubMessage,
   ClubSubGroup,
@@ -22,23 +23,31 @@ import {
 } from './data/campusData';
 import { useAuth } from './lib/authContext';
 import {
+  AdminEntry,
+  AdminRequestRecord,
   ConnectionRecord,
   PrivateAccountSettings,
   VerificationRecord,
+  acceptConnectionRequest,
   addUserTask,
+  createClubAnnouncement,
   createClubSubGroup,
   deleteAnnouncement,
   deleteAssignment,
   deleteCalendarEvent,
+  deleteClubAnnouncement,
   deleteOpportunity,
   deleteResource,
   deleteSubject,
   deleteTimetableSlot,
   deleteUserTask,
-  ensureUserWorkspaceDocs,
+  ensureUserPrivateAccount,
+  getOrCreateUniversityProfile,
   joinClubAtomic,
+  makeConnectionPairId,
   markAllNotificationsRead,
   markNotificationRead,
+  removeConnection,
   saveAnnouncement,
   saveAssignment,
   saveCalendarEvent,
@@ -48,6 +57,7 @@ import {
   saveTimetableSlot,
   seedOneExampleCampusData,
   sendClubGroupMessage,
+  sendConnectionRequest,
   sendDirectMessage,
   startDirectConversation,
   submitVerificationRequest,
@@ -55,6 +65,7 @@ import {
   subscribeAssignments,
   subscribeCalendarEvents,
   subscribeCampusProfiles,
+  subscribeClubAnnouncements,
   subscribeClubMessages,
   subscribeClubSubGroups,
   subscribeClubs,
@@ -65,10 +76,12 @@ import {
   subscribeResources,
   subscribeSubjects,
   subscribeTimetableSlots,
+  subscribeUniversityAdminRecord,
+  subscribeUniversityAdminRequests,
+  subscribeUniversityAdmins,
   subscribeUserNotifications,
   subscribeUserTasks,
   subscribeVerifications,
-  togglePeerConnection,
   updateClubDetails,
   updateOwnProfile,
   updatePrivateSettings,
@@ -98,11 +111,52 @@ import { AdminLoginView } from './components/AdminLoginView';
 import { AdminPanelView } from './components/AdminPanelView';
 import { AddCalendarEventModal, UploadResourceModal } from './components/Modals';
 
+function buildDraftProfile(
+  uid: string,
+  displayName: string | null,
+  email: string | null,
+  photoURL: string | null,
+  institution: Institution
+): UserProfile {
+  const cleanName = (displayName || email?.split('@')[0] || 'Campus Member').trim();
+  const initials =
+    cleanName
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() || '')
+      .join('') || 'US';
+  return {
+    id: uid,
+    name: cleanName,
+    initials,
+    avatarUrl: photoURL || undefined,
+    department: 'Computer Science & Engineering (CSE)',
+    departmentCode: 'CSE',
+    program: 'B.Tech',
+    admissionYear: '2024',
+    currentYear: '3rd Year',
+    semester: 'Semester 5',
+    role: 'Student',
+    subtitle: `B.Tech Computer Science & Engineering • 3rd Year (Sem 5) • ${institution.shortName}`,
+    verified: false,
+    bio: `Student at ${institution.fullName}.`,
+    skills: ['TypeScript'],
+    clubs: [],
+    mutualConnections: 0,
+    totalConnections: 0,
+    connectionStatus: 'connected',
+    connectionDirection: 'connected',
+    projects: [],
+    onboarded: false,
+    institutionId: institution.id,
+  };
+}
+
 export default function App() {
   const {
     firebaseUser,
     authReady,
-    isAdmin,
+    isSuperAdmin,
     signingIn,
     authError,
     clearAuthError,
@@ -111,16 +165,20 @@ export default function App() {
   } = useAuth();
 
   const [route, setRoute] = useState<PageRoute>('dashboard');
-  const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [accountReady, setAccountReady] = useState(false);
+  const [universityReady, setUniversityReady] = useState(false);
 
-  // User & Private Settings
+  // User, Private Settings, & University-Scoped Admin Status
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [privateAccount, setPrivateAccount] = useState<PrivateAccountSettings | null>(null);
   const [activeInstitution, setActiveInstitution] = useState<Institution>(INSTITUTIONS[0]);
+  const [universityAdminRecord, setUniversityAdminRecord] = useState<AdminEntry | null>(null);
+  const [adminRecordChecked, setAdminRecordChecked] = useState(false);
+
   const [themeMode, setThemeMode] = useState<ThemeMode>('light');
   const [autoDarkAfter8pm, setAutoDarkAfter8pm] = useState<boolean>(true);
 
-  // Live Firestore Collections
+  // Live University-Isolated Firestore Collections
   const [rawProfiles, setRawProfiles] = useState<UserProfile[]>([]);
   const [connections, setConnections] = useState<ConnectionRecord[]>([]);
   const [subjects, setSubjects] = useState<SubjectItem[]>([]);
@@ -132,12 +190,15 @@ export default function App() {
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [resources, setResources] = useState<ResourceItem[]>([]);
   const [clubs, setClubs] = useState<ClubItem[]>([]);
+  const [clubAnnouncements, setClubAnnouncements] = useState<ClubAnnouncement[]>([]);
   const [clubSubGroups, setClubSubGroups] = useState<ClubSubGroup[]>([]);
   const [clubMessages, setClubMessages] = useState<ClubMessage[]>([]);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [directMessages, setDirectMessages] = useState<DirectMessage[]>([]);
   const [rawOpportunities, setRawOpportunities] = useState<OpportunityItem[]>([]);
   const [verifications, setVerifications] = useState<VerificationRecord[]>([]);
+  const [adminRequests, setAdminRequests] = useState<AdminRequestRecord[]>([]);
+  const [campusAdmins, setCampusAdmins] = useState<AdminEntry[]>([]);
 
   // Active Selections & Modals
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
@@ -160,6 +221,13 @@ export default function App() {
     initialVideo: false,
   });
 
+  const isAdmin = isSuperAdmin || Boolean(universityAdminRecord);
+  const institutionId = activeInstitution.id;
+  const institutionLocked = Boolean(privateAccount?.institutionLocked);
+  const canAccessUniversityData = Boolean(
+    firebaseUser && privateAccount && (isSuperAdmin || privateAccount.institutionLocked)
+  );
+
   // Apply Light / Dark / System theme to document root
   useEffect(() => {
     const applyTheme = () => {
@@ -178,100 +246,243 @@ export default function App() {
     };
   }, [themeMode, autoDarkAfter8pm]);
 
-  // Bootstrap User Workspace + Guarded 1-Example Admin Seed
+  // Stage 1: Bootstrap Private Account (Cross-University Identity & Tenant Lock)
   useEffect(() => {
     if (!authReady) return;
     if (!firebaseUser) {
       setCurrentUser(null);
       setPrivateAccount(null);
-      setWorkspaceReady(false);
+      setUniversityAdminRecord(null);
+      setAccountReady(false);
+      setUniversityReady(false);
+      setAdminRecordChecked(false);
       return;
     }
 
     let cancelled = false;
-    setWorkspaceReady(false);
+    setAccountReady(false);
 
     (async () => {
-      const { profile, privateAccount: priv, isFirstTime } = await ensureUserWorkspaceDocs(
-        firebaseUser,
-        isAdmin
-      );
+      const { privateAccount: priv } = await ensureUserPrivateAccount(firebaseUser, isSuperAdmin);
       if (cancelled) return;
 
-      setCurrentUser(profile);
       setPrivateAccount(priv);
       setThemeMode(priv.themeMode);
       setAutoDarkAfter8pm(priv.autoDarkAfter8pm);
       const matchedInst = INSTITUTIONS.find((i) => i.id === priv.institutionId) ?? INSTITUTIONS[0];
       setActiveInstitution(matchedInst);
-
-      if (isAdmin) {
-        await seedOneExampleCampusData(firebaseUser);
-      }
-      if (cancelled) return;
-
-      if (isFirstTime || !profile.onboarded) {
-        setRoute((cur) => (cur === 'admin-login' || cur === 'admin' ? cur : 'onboarding'));
-      }
-      setWorkspaceReady(true);
+      setAccountReady(true);
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [authReady, firebaseUser, isAdmin]);
+  }, [authReady, firebaseUser, isSuperAdmin]);
 
-  // Global Live Firestore Subscriptions (Gated on authReady && firebaseUser && workspaceReady)
+  // Stage 2: Watch University-Scoped Admin Record for Active University
   useEffect(() => {
-    if (!authReady || !firebaseUser || !workspaceReady) return;
+    if (!authReady || !firebaseUser || !accountReady) {
+      setUniversityAdminRecord(null);
+      setAdminRecordChecked(false);
+      return;
+    }
+    setAdminRecordChecked(false);
+    const unsub = subscribeUniversityAdminRecord(institutionId, firebaseUser.uid, (rec) => {
+      setUniversityAdminRecord(rec);
+      setAdminRecordChecked(true);
+    });
+    return () => unsub();
+  }, [authReady, firebaseUser, accountReady, institutionId]);
+
+  // Stage 3: Bootstrap Active University Profile & Per-University 1-Example Seed
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !accountReady || !adminRecordChecked || !privateAccount) {
+      return;
+    }
+
+    let cancelled = false;
+    setUniversityReady(false);
+
+    // Clear all university-scoped collections immediately on university switch so no cross-campus flash occurs
+    setRawProfiles([]);
+    setConnections([]);
+    setSubjects([]);
+    setTimetableSlots([]);
+    setAssignments([]);
+    setAnnouncements([]);
+    setCalendarEvents([]);
+    setResources([]);
+    setClubs([]);
+    setClubAnnouncements([]);
+    setClubSubGroups([]);
+    setClubMessages([]);
+    setConversations([]);
+    setDirectMessages([]);
+    setRawOpportunities([]);
+    setVerifications([]);
+    setAdminRequests([]);
+    setCampusAdmins([]);
+    setSelectedClubId('');
+    setActiveClubGroupId(null);
+    setActiveConvId(null);
+
+    (async () => {
+      // If teacher was approved in this university while unlocked, lock privateAccount as teacher automatically
+      if (
+        !isSuperAdmin &&
+        universityAdminRecord &&
+        (!privateAccount.institutionLocked ||
+          privateAccount.institutionId !== institutionId ||
+          privateAccount.accountType !== 'teacher')
+      ) {
+        await updatePrivateSettings(firebaseUser.uid, {
+          institutionId,
+          institutionLocked: true,
+          accountType: 'teacher',
+        });
+        if (cancelled) return;
+        setPrivateAccount((prev) =>
+          prev
+            ? { ...prev, institutionId, institutionLocked: true, accountType: 'teacher' }
+            : prev
+        );
+      }
+
+      const unlockedStudent = !isSuperAdmin && !privateAccount.institutionLocked && !universityAdminRecord;
+      if (unlockedStudent) {
+        setCurrentUser(
+          buildDraftProfile(
+            firebaseUser.uid,
+            firebaseUser.displayName,
+            firebaseUser.email,
+            firebaseUser.photoURL,
+            activeInstitution
+          )
+        );
+        setRoute((cur) => (cur === 'admin-login' ? cur : 'onboarding'));
+        setUniversityReady(true);
+        return;
+      }
+
+      const { profile } = await getOrCreateUniversityProfile(institutionId, firebaseUser, {
+        isAdmin,
+        autoCreate: true,
+        roleOverride: isAdmin ? 'Faculty' : 'Student',
+      });
+      if (cancelled) return;
+
+      if (profile) {
+        setCurrentUser(profile);
+        if (!profile.onboarded && !isAdmin) {
+          setRoute((cur) => (cur === 'admin-login' || cur === 'admin' ? cur : 'onboarding'));
+        }
+      }
+
+      if (isAdmin) {
+        await seedOneExampleCampusData(institutionId, firebaseUser);
+      }
+      if (cancelled) return;
+
+      setUniversityReady(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    firebaseUser,
+    accountReady,
+    adminRecordChecked,
+    institutionId,
+    isSuperAdmin,
+    isAdmin,
+    universityAdminRecord?.uid,
+    privateAccount?.institutionLocked,
+  ]);
+
+  // Stage 4a: User-Private Subscriptions (Tasks & Notifications)
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !accountReady) return;
+    const uid = firebaseUser.uid;
+    const unsubTasks = subscribeUserTasks(uid, setChecklistTasks);
+    const unsubNotifs = subscribeUserNotifications(uid, setNotifications);
+    return () => {
+      unsubTasks();
+      unsubNotifs();
+    };
+  }, [authReady, firebaseUser, accountReady]);
+
+  // Stage 4b: University-Isolated Live Subscriptions
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !universityReady || !canAccessUniversityData) return;
     const uid = firebaseUser.uid;
 
     const unsubs = [
-      subscribeCampusProfiles((profiles) => {
+      subscribeCampusProfiles(institutionId, (profiles) => {
         setRawProfiles(profiles);
         const me = profiles.find((p) => p.id === uid);
         if (me) setCurrentUser(me);
       }),
-      subscribeSubjects(setSubjects),
-      subscribeTimetableSlots(setTimetableSlots),
-      subscribeAssignments(setAssignments),
-      subscribeAnnouncements(setAnnouncements),
-      subscribeUserTasks(uid, setChecklistTasks),
-      subscribeUserNotifications(uid, setNotifications),
-      subscribeCalendarEvents(uid, setCalendarEvents),
-      subscribeResources(uid, isAdmin, setResources),
-      subscribeClubs(uid, setClubs),
-      subscribeConnections(uid, setConnections),
-      subscribeConversations(uid, setConversations),
-      subscribeOpportunities([], setRawOpportunities),
-      subscribeVerifications(uid, isAdmin, setVerifications),
+      subscribeSubjects(institutionId, setSubjects),
+      subscribeTimetableSlots(institutionId, setTimetableSlots),
+      subscribeAssignments(institutionId, setAssignments),
+      subscribeAnnouncements(institutionId, setAnnouncements),
+      subscribeCalendarEvents(institutionId, uid, setCalendarEvents),
+      subscribeResources(institutionId, uid, isAdmin, setResources),
+      subscribeClubs(institutionId, uid, setClubs),
+      subscribeConnections(institutionId, uid, setConnections),
+      subscribeConversations(institutionId, uid, setConversations),
+      subscribeOpportunities(institutionId, [], setRawOpportunities),
+      subscribeVerifications(institutionId, uid, isAdmin, setVerifications),
     ];
+
+    if (isAdmin) {
+      unsubs.push(subscribeUniversityAdminRequests(institutionId, setAdminRequests));
+      unsubs.push(subscribeUniversityAdmins(institutionId, setCampusAdmins));
+    }
 
     return () => {
       unsubs.forEach((unsub) => unsub());
     };
-  }, [authReady, firebaseUser, isAdmin, workspaceReady]);
+  }, [authReady, firebaseUser, universityReady, canAccessUniversityData, institutionId, isAdmin]);
 
-  // Derived Selected Club & Scoped Sub-Group / Message Listeners
+  // Derived Selected Club & Scoped Announcements / Sub-Group / Message Listeners
   const selectedClub = useMemo(
     () => clubs.find((c) => c.id === selectedClubId) ?? clubs[0] ?? null,
     [clubs, selectedClubId]
   );
 
   useEffect(() => {
-    if (!authReady || !firebaseUser || !workspaceReady || route !== 'club-detail' || !selectedClub) {
+    if (
+      !authReady ||
+      !firebaseUser ||
+      !universityReady ||
+      !canAccessUniversityData ||
+      route !== 'club-detail' ||
+      !selectedClub
+    ) {
+      setClubAnnouncements([]);
       setClubSubGroups([]);
       setClubMessages([]);
       return;
     }
-    const unsubGroups = subscribeClubSubGroups(selectedClub.id, (groups) => {
+    const unsubAnnouncements = subscribeClubAnnouncements(
+      institutionId,
+      selectedClub.id,
+      setClubAnnouncements
+    );
+    const unsubGroups = subscribeClubSubGroups(institutionId, selectedClub.id, (groups) => {
       setClubSubGroups(groups);
       setActiveClubGroupId((prev) =>
         prev && groups.some((g) => g.id === prev) ? prev : (groups[0]?.id ?? null)
       );
     });
-    return () => unsubGroups();
-  }, [authReady, firebaseUser, workspaceReady, route, selectedClub?.id]);
+    return () => {
+      unsubAnnouncements();
+      unsubGroups();
+    };
+  }, [authReady, firebaseUser, universityReady, canAccessUniversityData, institutionId, route, selectedClub?.id]);
 
   const canReadClubMessages = Boolean(
     selectedClub &&
@@ -283,7 +494,8 @@ export default function App() {
     if (
       !authReady ||
       !firebaseUser ||
-      !workspaceReady ||
+      !universityReady ||
+      !canAccessUniversityData ||
       route !== 'club-detail' ||
       !selectedClub ||
       !activeClubGroupId ||
@@ -292,8 +504,24 @@ export default function App() {
       setClubMessages([]);
       return;
     }
-    return subscribeClubMessages(selectedClub.id, activeClubGroupId, firebaseUser.uid, setClubMessages);
-  }, [authReady, firebaseUser, workspaceReady, route, selectedClub?.id, activeClubGroupId, canReadClubMessages]);
+    return subscribeClubMessages(
+      institutionId,
+      selectedClub.id,
+      activeClubGroupId,
+      firebaseUser.uid,
+      setClubMessages
+    );
+  }, [
+    authReady,
+    firebaseUser,
+    universityReady,
+    canAccessUniversityData,
+    institutionId,
+    route,
+    selectedClub?.id,
+    activeClubGroupId,
+    canReadClubMessages,
+  ]);
 
   // Scoped Active Direct Conversation Listener
   const resolvedConvId = useMemo(() => {
@@ -302,27 +530,53 @@ export default function App() {
   }, [activeConvId, conversations]);
 
   useEffect(() => {
-    if (!authReady || !firebaseUser || !workspaceReady || route !== 'messages' || !resolvedConvId) {
+    if (
+      !authReady ||
+      !firebaseUser ||
+      !universityReady ||
+      !canAccessUniversityData ||
+      route !== 'messages' ||
+      !resolvedConvId
+    ) {
       setDirectMessages([]);
       return;
     }
-    return subscribeDirectMessages(resolvedConvId, firebaseUser.uid, setDirectMessages);
-  }, [authReady, firebaseUser, workspaceReady, route, resolvedConvId]);
+    return subscribeDirectMessages(institutionId, resolvedConvId, firebaseUser.uid, setDirectMessages);
+  }, [authReady, firebaseUser, universityReady, canAccessUniversityData, institutionId, route, resolvedConvId]);
 
-  // Merge live connections into profiles
+  // Merge directional connections into university profiles
   const members = useMemo<UserProfile[]>(() => {
     if (!firebaseUser) return rawProfiles;
     const uid = firebaseUser.uid;
     return rawProfiles.map((profile) => {
       if (profile.id === uid) {
-        return { ...profile, connectionStatus: 'connected' };
+        return {
+          ...profile,
+          connectionStatus: 'connected',
+          connectionDirection: 'connected',
+        };
       }
       const conn = connections.find(
         (c) => c.participantUids.includes(uid) && c.participantUids.includes(profile.id)
       );
+      if (!conn) {
+        return {
+          ...profile,
+          connectionStatus: 'connect',
+          connectionDirection: 'none',
+        };
+      }
+      if (conn.status === 'connected') {
+        return {
+          ...profile,
+          connectionStatus: 'connected',
+          connectionDirection: 'connected',
+        };
+      }
       return {
         ...profile,
-        connectionStatus: conn ? conn.status : 'connect',
+        connectionStatus: 'pending',
+        connectionDirection: conn.fromUid === uid ? 'outgoing_pending' : 'incoming_pending',
       };
     });
   }, [rawProfiles, connections, firebaseUser]);
@@ -353,14 +607,101 @@ export default function App() {
     setRoute('signin');
   };
 
+  // Super-Admin only campus switching
   const handleSelectInstitution = async (inst: Institution) => {
+    if (!isSuperAdmin && institutionLocked) return;
     setActiveInstitution(inst);
     if (!firebaseUser) return;
     setPrivateAccount((prev) => (prev ? { ...prev, institutionId: inst.id } : prev));
-    await Promise.all([
-      updateOwnProfile(firebaseUser.uid, { institutionId: inst.id }),
-      updatePrivateSettings(firebaseUser.uid, { institutionId: inst.id }),
-    ]);
+    await updatePrivateSettings(firebaseUser.uid, { institutionId: inst.id });
+  };
+
+  const handleEnterAdminPanel = async (targetInstId: string) => {
+    const matched = INSTITUTIONS.find((i) => i.id === targetInstId) ?? INSTITUTIONS[0];
+    setActiveInstitution(matched);
+    if (firebaseUser) {
+      if (isSuperAdmin) {
+        setPrivateAccount((prev) => (prev ? { ...prev, institutionId: matched.id } : prev));
+        await updatePrivateSettings(firebaseUser.uid, { institutionId: matched.id });
+      } else if (
+        !privateAccount?.institutionLocked ||
+        privateAccount.institutionId !== matched.id ||
+        privateAccount.accountType !== 'teacher'
+      ) {
+        setPrivateAccount((prev) =>
+          prev
+            ? { ...prev, institutionId: matched.id, institutionLocked: true, accountType: 'teacher' }
+            : prev
+        );
+        await updatePrivateSettings(firebaseUser.uid, {
+          institutionId: matched.id,
+          institutionLocked: true,
+          accountType: 'teacher',
+        });
+      }
+    }
+    setRoute('admin');
+  };
+
+  const handleCompleteOnboarding = async (
+    chosenInstitutionId: string,
+    profileUpdates: Partial<UserProfile>,
+    submitIdVerification: boolean
+  ) => {
+    if (!firebaseUser) return;
+    const matchedInst = INSTITUTIONS.find((i) => i.id === chosenInstitutionId) ?? INSTITUTIONS[0];
+    const uid = firebaseUser.uid;
+
+    // 1. Lock private account to the selected university first (enables university-isolated rules)
+    if (!isSuperAdmin && !privateAccount?.institutionLocked) {
+      await updatePrivateSettings(uid, {
+        institutionId: matchedInst.id,
+        institutionLocked: true,
+      });
+      setPrivateAccount((prev) =>
+        prev ? { ...prev, institutionId: matchedInst.id, institutionLocked: true } : prev
+      );
+    } else if (isSuperAdmin && activeInstitution.id !== matchedInst.id) {
+      await updatePrivateSettings(uid, { institutionId: matchedInst.id });
+      setPrivateAccount((prev) => (prev ? { ...prev, institutionId: matchedInst.id } : prev));
+    }
+    setActiveInstitution(matchedInst);
+
+    // 2. Ensure university profile doc exists, then apply user's onboarding details
+    const { profile } = await getOrCreateUniversityProfile(matchedInst.id, firebaseUser, {
+      isAdmin,
+      autoCreate: true,
+      roleOverride: isAdmin ? 'Faculty' : 'Student',
+    });
+
+    await updateOwnProfile(matchedInst.id, uid, {
+      name: profileUpdates.name,
+      department: profileUpdates.department,
+      departmentCode: profileUpdates.departmentCode,
+      program: profileUpdates.program,
+      admissionYear: profileUpdates.admissionYear,
+      currentYear: profileUpdates.currentYear,
+      semester: profileUpdates.semester,
+      subtitle: profileUpdates.subtitle,
+      bio: profileUpdates.bio,
+      skills: profileUpdates.skills,
+      onboarded: true,
+    });
+
+    const mergedProfile: UserProfile = {
+      ...(profile ?? buildDraftProfile(uid, firebaseUser.displayName, firebaseUser.email, firebaseUser.photoURL, matchedInst)),
+      ...profileUpdates,
+      institutionId: matchedInst.id,
+      onboarded: true,
+    };
+    setCurrentUser(mergedProfile);
+
+    // 3. Optionally submit ID verification request inside this university
+    if (submitIdVerification) {
+      await submitVerificationRequest(matchedInst.id, mergedProfile);
+    }
+
+    setRoute('dashboard');
   };
 
   const handleChangeThemeMode = async (mode: ThemeMode) => {
@@ -388,7 +729,7 @@ export default function App() {
   const handleUpdateProfile = async (updates: Partial<UserProfile>) => {
     if (!firebaseUser) return;
     setCurrentUser((prev) => (prev ? { ...prev, ...updates } : prev));
-    await updateOwnProfile(firebaseUser.uid, {
+    await updateOwnProfile(institutionId, firebaseUser.uid, {
       name: updates.name,
       department: updates.department,
       departmentCode: updates.departmentCode,
@@ -396,7 +737,6 @@ export default function App() {
       admissionYear: updates.admissionYear,
       currentYear: updates.currentYear,
       semester: updates.semester,
-      role: updates.role,
       subtitle: updates.subtitle,
       bio: updates.bio,
       skills: updates.skills,
@@ -408,15 +748,25 @@ export default function App() {
 
   const handleRequestVerification = async () => {
     if (!currentUser) return;
-    await submitVerificationRequest(currentUser);
+    await submitVerificationRequest(institutionId, currentUser);
   };
 
-  const handleToggleConnect = async (memberId: string) => {
+  // Directional Connection Handlers
+  const handleSendConnectionRequest = async (memberId: string) => {
     if (!firebaseUser || memberId === firebaseUser.uid) return;
-    const existing = connections.find(
-      (c) => c.participantUids.includes(firebaseUser.uid) && c.participantUids.includes(memberId)
-    );
-    await togglePeerConnection(firebaseUser.uid, memberId, existing);
+    await sendConnectionRequest(institutionId, firebaseUser.uid, memberId);
+  };
+
+  const handleAcceptConnectionRequest = async (memberId: string) => {
+    if (!firebaseUser || memberId === firebaseUser.uid) return;
+    const pairId = makeConnectionPairId(firebaseUser.uid, memberId);
+    await acceptConnectionRequest(institutionId, pairId);
+  };
+
+  const handleRemoveConnection = async (memberId: string) => {
+    if (!firebaseUser || memberId === firebaseUser.uid) return;
+    const pairId = makeConnectionPairId(firebaseUser.uid, memberId);
+    await removeConnection(institutionId, pairId);
   };
 
   const handleToggleChecklistTask = async (taskId: string) => {
@@ -446,16 +796,41 @@ export default function App() {
     await deleteUserTask(firebaseUser.uid, taskId);
   };
 
+  // Club Handlers (including live Club Student Manager Announcements)
   const handleToggleJoinClub = async (clubId: string) => {
     if (!firebaseUser || !currentUser) return;
     const club = clubs.find((c) => c.id === clubId);
     if (!club || club.status === 'joined') return;
-    await joinClubAtomic(club, firebaseUser.uid, currentUser.name);
+    await joinClubAtomic(institutionId, club, firebaseUser.uid, currentUser.name);
+  };
+
+  const handlePostClubAnnouncement = async (input: { title: string; body: string }) => {
+    if (!firebaseUser || !currentUser || !selectedClub) return;
+    const authorRole: 'Student Manager' | 'Campus Admin' =
+      selectedClub.managerUid === firebaseUser.uid && !isAdmin
+        ? 'Student Manager'
+        : 'Campus Admin';
+    await createClubAnnouncement(
+      institutionId,
+      selectedClub.id,
+      {
+        uid: firebaseUser.uid,
+        name: currentUser.name,
+        role: authorRole,
+      },
+      input
+    );
+  };
+
+  const handleDeleteClubAnnouncement = async (announcementId: string) => {
+    if (!selectedClub) return;
+    await deleteClubAnnouncement(institutionId, selectedClub.id, announcementId);
   };
 
   const handleSendClubMessage = async (groupId: string, text: string) => {
     if (!firebaseUser || !currentUser || !selectedClub) return;
     await sendClubGroupMessage(
+      institutionId,
       selectedClub.id,
       groupId,
       {
@@ -470,7 +845,7 @@ export default function App() {
 
   const handleCreateClubGroup = async (name: string) => {
     if (!firebaseUser || !currentUser || !selectedClub) return;
-    await createClubSubGroup(selectedClub, firebaseUser.uid, currentUser.name, name);
+    await createClubSubGroup(institutionId, selectedClub, firebaseUser.uid, currentUser.name, name);
   };
 
   const handleEditClub = async (updates: {
@@ -481,12 +856,14 @@ export default function App() {
     meta?: string;
   }) => {
     if (!selectedClub) return;
-    await updateClubDetails(selectedClub.id, updates);
+    await updateClubDetails(institutionId, selectedClub.id, updates);
   };
 
+  // Connection-Gated Direct Messaging Handlers
   const handleSendDirectMessage = async (conversationId: string, text: string) => {
     if (!firebaseUser || !currentUser) return;
     await sendDirectMessage(
+      institutionId,
       conversationId,
       {
         uid: firebaseUser.uid,
@@ -499,6 +876,10 @@ export default function App() {
 
   const handleStartNewConversation = async (member: UserProfile): Promise<string> => {
     if (!firebaseUser || !currentUser) return '';
+    // Guard: must be connected before starting a direct chat
+    if (member.connectionDirection !== 'connected' && member.connectionStatus !== 'connected') {
+      return '';
+    }
     const existing = conversations.find(
       (c) =>
         !c.isGroup &&
@@ -509,9 +890,20 @@ export default function App() {
       setActiveConvId(existing.id);
       return existing.id;
     }
-    const newId = await startDirectConversation(currentUser, member);
+    const newId = await startDirectConversation(institutionId, currentUser, member);
     setActiveConvId(newId);
     return newId;
+  };
+
+  const handleMessageMember = async (member: UserProfile) => {
+    if (member.connectionDirection !== 'connected' && member.connectionStatus !== 'connected') {
+      return;
+    }
+    const convId = await handleStartNewConversation(member);
+    if (convId) {
+      setActiveConvId(convId);
+      handleNavigate('messages');
+    }
   };
 
   const handleStartCall = (targetName: string, targetAvatar?: string, initialVideo = false) => {
@@ -534,7 +926,7 @@ export default function App() {
     opts?: { existingId?: string; publishDirect?: boolean }
   ) => {
     if (!firebaseUser || !currentUser) return;
-    await saveResource(firebaseUser.uid, currentUser.name, isAdmin, res, opts);
+    await saveResource(institutionId, firebaseUser.uid, currentUser.name, isAdmin, res, opts);
   };
 
   const handleSaveCalendarEvent = async (
@@ -542,7 +934,7 @@ export default function App() {
     existingId?: string
   ) => {
     if (!firebaseUser) return;
-    await saveCalendarEvent(firebaseUser.uid, isAdmin, ev, existingId);
+    await saveCalendarEvent(institutionId, firebaseUser.uid, isAdmin, ev, existingId);
   };
 
   const handleMarkNotificationRead = async (id: string) => {
@@ -575,8 +967,12 @@ export default function App() {
       return (
         <AdminLoginView
           institutions={INSTITUTIONS}
+          activeInstitutionId={activeInstitution.id}
+          institutionLocked={false}
+          uid={null}
+          signedInName={null}
           signedInEmail={null}
-          isAdmin={false}
+          isSuperAdmin={false}
           signingIn={signingIn}
           authError={authError}
           onSignInWithGoogle={async () => {
@@ -587,7 +983,7 @@ export default function App() {
             await signOutUser();
             await signInWithGoogle();
           }}
-          onEnterAdminPanel={() => setRoute('admin')}
+          onEnterAdminPanel={(instId) => void handleEnterAdminPanel(instId)}
           onNavigate={handleNavigate}
         />
       );
@@ -609,13 +1005,13 @@ export default function App() {
     );
   }
 
-  if (!workspaceReady || !currentUser) {
+  if (!accountReady || !adminRecordChecked || !universityReady || !currentUser) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-light-surface-container-low text-navy-900 font-body">
         <div className="flex flex-col items-center gap-gutter-sm">
           <div className="w-10 h-10 rounded-full border-2 border-light-primary border-t-transparent animate-spin" />
           <span className="font-label text-label-md text-light-on-surface-variant">
-            Preparing your live campus workspace...
+            Preparing your isolated {activeInstitution.shortName} workspace...
           </span>
         </div>
       </div>
@@ -623,21 +1019,49 @@ export default function App() {
   }
 
   // ---- Full-Screen Routes ----
-  if (route === 'onboarding') {
+  if (route === 'admin-login') {
+    return (
+      <AdminLoginView
+        institutions={INSTITUTIONS}
+        activeInstitutionId={activeInstitution.id}
+        institutionLocked={institutionLocked}
+        uid={firebaseUser.uid}
+        signedInName={firebaseUser.displayName || currentUser.name}
+        signedInEmail={firebaseUser.email || ''}
+        isSuperAdmin={isSuperAdmin}
+        signingIn={signingIn}
+        authError={authError}
+        onSignInWithGoogle={async () => {
+          clearAuthError();
+          await signInWithGoogle();
+        }}
+        onSwitchAccount={async () => {
+          await signOutUser();
+          await signInWithGoogle();
+        }}
+        onEnterAdminPanel={(instId) => void handleEnterAdminPanel(instId)}
+        onNavigate={(r) => {
+          if (r === 'dashboard' && !canAccessUniversityData) {
+            setRoute('onboarding');
+          } else {
+            handleNavigate(r);
+          }
+        }}
+      />
+    );
+  }
+
+  if (route === 'onboarding' || !canAccessUniversityData) {
     return (
       <OnboardingView
         currentUser={currentUser}
         institutions={INSTITUTIONS}
         activeInstitution={activeInstitution}
-        onSelectInstitution={(inst) => void handleSelectInstitution(inst)}
-        onSaveProfile={(updates) => void handleUpdateProfile(updates)}
-        onSubmitVerification={() => void handleRequestVerification()}
-        onComplete={() => {
-          if (!currentUser.onboarded) {
-            void handleUpdateProfile({ onboarded: true });
-          }
-          handleNavigate('dashboard');
-        }}
+        institutionLocked={institutionLocked}
+        isSuperAdmin={isSuperAdmin}
+        onCompleteOnboarding={handleCompleteOnboarding}
+        onOpenAdminPortal={() => setRoute('admin-login')}
+        onCancelToDashboard={canAccessUniversityData ? () => handleNavigate('dashboard') : undefined}
         onBackToSignIn={() => void handleSignOut()}
       />
     );
@@ -656,31 +1080,16 @@ export default function App() {
     );
   }
 
-  if (route === 'admin-login') {
-    return (
-      <AdminLoginView
-        institutions={INSTITUTIONS}
-        signedInEmail={firebaseUser.email || currentUser.name}
-        isAdmin={isAdmin}
-        signingIn={signingIn}
-        authError={authError}
-        onSignInWithGoogle={async () => {
-          clearAuthError();
-          await signInWithGoogle();
-        }}
-        onSwitchAccount={async () => {
-          await signOutUser();
-          await signInWithGoogle();
-        }}
-        onEnterAdminPanel={() => setRoute('admin')}
-        onNavigate={handleNavigate}
-      />
-    );
-  }
-
   if (route === 'admin' && isAdmin) {
     return (
       <AdminPanelView
+        activeInstitution={activeInstitution}
+        institutions={INSTITUTIONS}
+        isSuperAdmin={isSuperAdmin}
+        onSelectInstitution={(instId) => {
+          const found = INSTITUTIONS.find((i) => i.id === instId);
+          if (found) void handleSelectInstitution(found);
+        }}
         adminUid={firebaseUser.uid}
         adminName={currentUser.name}
         adminEmail={firebaseUser.email || ''}
@@ -688,6 +1097,8 @@ export default function App() {
         verifications={verifications}
         resources={resources}
         clubs={clubs}
+        adminRequests={adminRequests}
+        campusAdmins={campusAdmins}
         onSignOut={() => void handleSignOut()}
         onNavigate={handleNavigate}
       />
@@ -711,6 +1122,8 @@ export default function App() {
         activeRoute={route}
         onNavigate={handleNavigate}
         currentUser={currentUser}
+        isAdmin={isAdmin}
+        isSuperAdmin={isSuperAdmin}
         institutions={INSTITUTIONS}
         activeInstitution={activeInstitution}
         onSelectInstitution={(inst) => void handleSelectInstitution(inst)}
@@ -736,7 +1149,9 @@ export default function App() {
             events={calendarEvents}
             members={members}
             onNavigate={handleNavigate}
-            onToggleConnect={(id) => void handleToggleConnect(id)}
+            onSendConnectionRequest={(id) => void handleSendConnectionRequest(id)}
+            onAcceptConnectionRequest={(id) => void handleAcceptConnectionRequest(id)}
+            onRemoveConnection={(id) => void handleRemoveConnection(id)}
             onOpenUploadModal={() => {
               setEditingResource(null);
               setUploadModalOpen(true);
@@ -746,17 +1161,17 @@ export default function App() {
               setAddEventModalOpen(true);
             }}
             onSaveTimetableSlot={async (input, existingId) =>
-              saveTimetableSlot(firebaseUser.uid, input, existingId)
+              saveTimetableSlot(institutionId, firebaseUser.uid, input, existingId)
             }
-            onDeleteTimetableSlot={deleteTimetableSlot}
+            onDeleteTimetableSlot={(id) => deleteTimetableSlot(institutionId, id)}
             onSaveAssignment={async (input, existingId) =>
-              saveAssignment(firebaseUser.uid, input, existingId)
+              saveAssignment(institutionId, firebaseUser.uid, input, existingId)
             }
-            onDeleteAssignment={deleteAssignment}
+            onDeleteAssignment={(id) => deleteAssignment(institutionId, id)}
             onSaveAnnouncement={async (input, existingId) =>
-              saveAnnouncement(firebaseUser.uid, currentUser.name, input, existingId)
+              saveAnnouncement(institutionId, firebaseUser.uid, currentUser.name, input, existingId)
             }
-            onDeleteAnnouncement={deleteAnnouncement}
+            onDeleteAnnouncement={(id) => deleteAnnouncement(institutionId, id)}
           />
         )}
 
@@ -770,9 +1185,9 @@ export default function App() {
             onEditTask={(id, label) => void handleEditChecklistTask(id, label)}
             onDeleteTask={(id) => void handleDeleteChecklistTask(id)}
             onSaveSubject={async (input, existingId) =>
-              saveSubject(firebaseUser.uid, input, existingId)
+              saveSubject(institutionId, firebaseUser.uid, input, existingId)
             }
-            onDeleteSubject={deleteSubject}
+            onDeleteSubject={(id) => deleteSubject(institutionId, id)}
             onNavigate={handleNavigate}
           />
         )}
@@ -792,7 +1207,7 @@ export default function App() {
               setEditingEvent(ev);
               setAddEventModalOpen(true);
             }}
-            onDeleteEvent={(id) => void deleteCalendarEvent(id)}
+            onDeleteEvent={(id) => void deleteCalendarEvent(institutionId, id)}
           />
         )}
 
@@ -800,17 +1215,23 @@ export default function App() {
           <CampusNetworkView
             currentUid={firebaseUser.uid}
             members={members}
-            onToggleConnect={(id) => void handleToggleConnect(id)}
+            onSendConnectionRequest={(id) => void handleSendConnectionRequest(id)}
+            onAcceptConnectionRequest={(id) => void handleAcceptConnectionRequest(id)}
+            onRemoveConnection={(id) => void handleRemoveConnection(id)}
             onNavigate={handleNavigate}
           />
         )}
 
         {route === 'member-profile' && (
           <MemberProfileView
+            currentUid={firebaseUser.uid}
             member={selectedMember}
             isOwnProfile={selectedMember.id === currentUser.id}
             onBack={() => handleNavigate('network')}
-            onToggleConnect={(id) => void handleToggleConnect(id)}
+            onSendConnectionRequest={(id) => void handleSendConnectionRequest(id)}
+            onAcceptConnectionRequest={(id) => void handleAcceptConnectionRequest(id)}
+            onRemoveConnection={(id) => void handleRemoveConnection(id)}
+            onMessageMember={(member) => void handleMessageMember(member)}
             onNavigate={handleNavigate}
           />
         )}
@@ -837,6 +1258,9 @@ export default function App() {
             members={members}
             onSendMessage={(convId, text) => void handleSendDirectMessage(convId, text)}
             onStartNewConversation={handleStartNewConversation}
+            onSendConnectionRequest={(id) => void handleSendConnectionRequest(id)}
+            onAcceptConnectionRequest={(id) => void handleAcceptConnectionRequest(id)}
+            onRemoveConnection={(id) => void handleRemoveConnection(id)}
             onStartCall={handleStartCall}
             onNavigate={handleNavigate}
           />
@@ -855,12 +1279,15 @@ export default function App() {
             club={selectedClub}
             currentUid={firebaseUser.uid}
             isAdmin={isAdmin}
+            announcements={clubAnnouncements}
             subGroups={clubSubGroups}
             activeGroupId={activeClubGroupId}
             onSelectGroup={setActiveClubGroupId}
             messages={clubMessages}
             onJoinClub={(id) => void handleToggleJoinClub(id)}
             onEditClub={handleEditClub}
+            onPostAnnouncement={handlePostClubAnnouncement}
+            onDeleteAnnouncement={handleDeleteClubAnnouncement}
             onSendClubMessage={(groupId, text) => void handleSendClubMessage(groupId, text)}
             onCreateGroup={(name) => void handleCreateClubGroup(name)}
             onNavigate={handleNavigate}
@@ -880,7 +1307,7 @@ export default function App() {
               setEditingResource(res);
               setUploadModalOpen(true);
             }}
-            onDeleteResource={(id) => void deleteResource(id)}
+            onDeleteResource={(id) => void deleteResource(institutionId, id)}
           />
         )}
 
@@ -891,9 +1318,9 @@ export default function App() {
             isAdmin={isAdmin}
             onToggleSave={(id) => void handleToggleOpportunitySave(id)}
             onSaveOpportunity={async (input, existingId) =>
-              saveOpportunity(firebaseUser.uid, currentUser.name, input, existingId)
+              saveOpportunity(institutionId, firebaseUser.uid, currentUser.name, input, existingId)
             }
-            onDeleteOpportunity={deleteOpportunity}
+            onDeleteOpportunity={(id) => deleteOpportunity(institutionId, id)}
           />
         )}
 
@@ -919,6 +1346,8 @@ export default function App() {
             currentUser={currentUser}
             privateAccount={privateAccount}
             isAdmin={isAdmin}
+            isSuperAdmin={isSuperAdmin}
+            institutionLocked={institutionLocked}
             institutions={INSTITUTIONS}
             activeInstitution={activeInstitution}
             themeMode={themeMode}

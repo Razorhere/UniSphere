@@ -1,18 +1,23 @@
 import { useState } from 'react';
 import { PageRoute, UserProfile } from '../data/campusData';
 import { Avatar } from './Avatar';
+import { ConnectionActionControls } from './ConnectionActionControls';
 
 interface CampusNetworkViewProps {
   currentUid: string;
   members: UserProfile[];
-  onToggleConnect: (memberId: string) => void;
+  onSendConnectionRequest: (memberId: string) => void;
+  onAcceptConnectionRequest: (memberId: string) => void;
+  onRemoveConnection: (memberId: string) => void;
   onNavigate: (route: PageRoute, opts?: { memberId?: string }) => void;
 }
 
 export function CampusNetworkView({
   currentUid,
   members,
-  onToggleConnect,
+  onSendConnectionRequest,
+  onAcceptConnectionRequest,
+  onRemoveConnection,
   onNavigate,
 }: CampusNetworkViewProps) {
   const [viewMode, setViewMode] = useState<'cards' | 'list'>('cards');
@@ -21,63 +26,49 @@ export function CampusNetworkView({
   const [yearFilter, setYearFilter] = useState<string>('All Years');
   const [roleFilter, setRoleFilter] = useState<string>('All Roles');
 
-  const filteredMembers = members.filter((m) => {
-    const q = search.trim().toLowerCase();
-    if (q) {
-      const matches =
-        m.name.toLowerCase().includes(q) ||
-        m.bio.toLowerCase().includes(q) ||
-        m.departmentCode.toLowerCase().includes(q) ||
-        m.skills.some((s) => s.toLowerCase().includes(q)) ||
-        m.clubs.some((c) => c.toLowerCase().includes(q));
-      if (!matches) return false;
-    }
-    if (deptFilter !== 'All Departments' && m.departmentCode !== deptFilter) return false;
-    if (yearFilter !== 'All Years' && m.currentYear !== yearFilter) return false;
-    if (roleFilter !== 'All Roles' && m.role !== roleFilter) return false;
-    return true;
-  });
+  const incomingCount = members.filter(
+    (m) => m.id !== currentUid && m.connectionDirection === 'incoming_pending'
+  ).length;
 
-  const renderActionButton = (member: UserProfile) => {
-    if (member.id === currentUid) {
-      return (
-        <span className="px-3 py-1.5 rounded bg-soft-blue text-on-soft-blue font-label text-label-md shrink-0">
-          You
-        </span>
-      );
-    }
-    return (
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleConnect(member.id);
-        }}
-        className={`px-3 py-1.5 rounded font-label text-label-md transition-colors duration-state-change shrink-0 ${
-          member.connectionStatus === 'connected'
-            ? 'bg-success-container text-on-success-container'
-            : member.connectionStatus === 'pending'
-              ? 'bg-light-surface border border-light-outline-variant text-light-on-surface-variant'
-              : 'bg-light-primary text-light-on-primary hover:bg-navy-900'
-        }`}
-      >
-        {member.connectionStatus === 'connected'
-          ? 'Connected'
-          : member.connectionStatus === 'pending'
-            ? 'Pending'
-            : 'Connect'}
-      </button>
-    );
-  };
+  const filteredMembers = members
+    .filter((m) => {
+      const q = search.trim().toLowerCase();
+      if (q) {
+        const matches =
+          m.name.toLowerCase().includes(q) ||
+          m.bio.toLowerCase().includes(q) ||
+          m.departmentCode.toLowerCase().includes(q) ||
+          m.skills.some((s) => s.toLowerCase().includes(q)) ||
+          m.clubs.some((c) => c.toLowerCase().includes(q));
+        if (!matches) return false;
+      }
+      if (deptFilter !== 'All Departments' && m.departmentCode !== deptFilter) return false;
+      if (yearFilter !== 'All Years' && m.currentYear !== yearFilter) return false;
+      if (roleFilter !== 'All Roles' && m.role !== roleFilter) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      // Surface incoming pending connection requests first so users never miss them
+      const rank = (m: UserProfile) =>
+        m.connectionDirection === 'incoming_pending' ? 0 : m.role === 'Faculty' ? 1 : 2;
+      return rank(a) - rank(b);
+    });
 
   return (
     <main className="flex-1 p-gutter-md lg:p-gutter-xl pb-24 lg:pb-gutter-xl max-w-7xl w-full mx-auto flex flex-col gap-gutter-lg">
       {/* Header */}
       <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-gutter-md">
         <div className="flex flex-col gap-gutter-xs">
-          <h1 className="font-headline text-headline-lg text-navy-900">Campus Network</h1>
+          <div className="flex flex-wrap items-center gap-gutter-sm">
+            <h1 className="font-headline text-headline-lg text-navy-900">Campus Network</h1>
+            {incomingCount > 0 && (
+              <span className="px-2.5 py-0.5 rounded-full bg-soft-blue text-on-soft-blue font-label text-label-md">
+                {incomingCount} incoming {incomingCount === 1 ? 'request' : 'requests'}
+              </span>
+            )}
+          </div>
           <p className="font-body text-body-md text-light-on-surface-variant">
-            Discover verified students, seniors, faculty, and alumni across campus
+            Discover verified students, seniors, teachers, and alumni within your university workspace
           </p>
         </div>
 
@@ -87,7 +78,7 @@ export function CampusNetworkView({
             type="button"
             aria-pressed={viewMode === 'cards'}
             onClick={() => setViewMode('cards')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm font-label text-label-md transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm font-label text-label-md transition-colors cursor-pointer ${
               viewMode === 'cards' ? 'bg-soft-blue text-on-soft-blue' : 'text-light-on-surface-variant hover:text-navy-900'
             }`}
           >
@@ -100,7 +91,7 @@ export function CampusNetworkView({
             type="button"
             aria-pressed={viewMode === 'list'}
             onClick={() => setViewMode('list')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm font-label text-label-md transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm font-label text-label-md transition-colors cursor-pointer ${
               viewMode === 'list' ? 'bg-soft-blue text-on-soft-blue' : 'text-light-on-surface-variant hover:text-navy-900'
             }`}
           >
@@ -159,6 +150,7 @@ export function CampusNetworkView({
             <option value="2nd Year">2nd Year</option>
             <option value="3rd Year">3rd Year</option>
             <option value="4th Year">4th Year</option>
+            <option value="Faculty">Faculty</option>
             <option value="Alumni">Alumni</option>
           </select>
 
@@ -170,7 +162,7 @@ export function CampusNetworkView({
           >
             <option value="All Roles">All Roles</option>
             <option value="Student">Student</option>
-            <option value="Faculty">Faculty</option>
+            <option value="Faculty">Faculty / Teacher</option>
             <option value="Alumni">Alumni</option>
           </select>
         </div>
@@ -190,7 +182,7 @@ export function CampusNetworkView({
               setYearFilter('All Years');
               setRoleFilter('All Roles');
             }}
-            className="px-4 py-2 rounded bg-light-primary text-light-on-primary font-label text-label-md"
+            className="px-4 py-2 rounded bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
           >
             Reset filters
           </button>
@@ -215,7 +207,14 @@ export function CampusNetworkView({
                     fallbackClassName="w-12 h-12 rounded-full bg-soft-blue border border-light-outline-variant text-navy-900 flex items-center justify-center font-title text-title-md shrink-0"
                   />
                   <div className="flex flex-col min-w-0">
-                    <h2 className="font-title text-title-md text-navy-900 truncate">{member.name}</h2>
+                    <div className="flex items-center gap-1.5">
+                      <h2 className="font-title text-title-md text-navy-900 truncate">{member.name}</h2>
+                      {member.role === 'Faculty' && (
+                        <span className="font-label text-label-md text-light-primary shrink-0">
+                          • Faculty
+                        </span>
+                      )}
+                    </div>
                     <span className="font-body text-body-sm text-light-on-surface-variant truncate">
                       {member.departmentCode} • {member.currentYear} • {member.role}
                     </span>
@@ -234,10 +233,20 @@ export function CampusNetworkView({
                 </div>
               </div>
               <footer className="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-between gap-gutter-sm">
-                <span className="font-body text-body-sm text-light-on-surface-variant">
-                  {member.verified ? 'Verified member' : member.semester}
+                <span className="font-body text-body-sm text-light-on-surface-variant truncate">
+                  {member.connectionDirection === 'incoming_pending'
+                    ? 'Sent you a request'
+                    : member.verified
+                      ? `Verified ${member.role.toLowerCase()}`
+                      : member.semester}
                 </span>
-                {renderActionButton(member)}
+                <ConnectionActionControls
+                  member={member}
+                  currentUid={currentUid}
+                  onSendRequest={onSendConnectionRequest}
+                  onAcceptRequest={onAcceptConnectionRequest}
+                  onRemoveConnection={onRemoveConnection}
+                />
               </footer>
             </article>
           ))}
@@ -261,7 +270,12 @@ export function CampusNetworkView({
                   fallbackClassName="w-11 h-11 rounded-full bg-soft-blue border border-light-outline-variant text-navy-900 flex items-center justify-center font-title text-title-sm shrink-0"
                 />
                 <div className="flex flex-col min-w-0">
-                  <span className="font-title text-title-md text-navy-900 truncate">{member.name}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-title text-title-md text-navy-900 truncate">{member.name}</span>
+                    {member.role === 'Faculty' && (
+                      <span className="font-label text-label-md text-light-primary shrink-0">• Faculty</span>
+                    )}
+                  </div>
                   <span className="font-body text-body-sm text-light-on-surface-variant truncate">
                     {member.departmentCode} • {member.currentYear} • {member.skills.slice(0, 3).join(', ')}
                   </span>
@@ -274,11 +288,17 @@ export function CampusNetworkView({
                     e.stopPropagation();
                     onNavigate(member.id === currentUid ? 'profile' : 'member-profile', { memberId: member.id });
                   }}
-                  className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-md hover:bg-soft-blue"
+                  className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-md hover:bg-soft-blue cursor-pointer whitespace-nowrap"
                 >
                   View profile
                 </button>
-                {renderActionButton(member)}
+                <ConnectionActionControls
+                  member={member}
+                  currentUid={currentUid}
+                  onSendRequest={onSendConnectionRequest}
+                  onAcceptRequest={onAcceptConnectionRequest}
+                  onRemoveConnection={onRemoveConnection}
+                />
               </div>
             </div>
           ))}

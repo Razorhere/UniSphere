@@ -1,12 +1,11 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
-import { auth, BOOTSTRAPPED_ADMIN_EMAIL, db, googleProvider } from './firebase';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from './firebase';
 
 interface AuthContextValue {
   firebaseUser: User | null;
   authReady: boolean;
-  isAdmin: boolean;
+  isSuperAdmin: boolean;
   authError: string | null;
   signingIn: boolean;
   signInWithGoogle: () => Promise<boolean>;
@@ -19,37 +18,25 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
+    const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       if (!user) {
-        setIsAdmin(false);
+        setIsSuperAdmin(false);
         setAuthReady(true);
         return;
       }
 
-      const emailMatch =
+      const superMatch =
         Boolean(user.emailVerified) &&
         (user.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
 
-      if (emailMatch) {
-        setIsAdmin(true);
-        setAuthReady(true);
-        return;
-      }
-
-      try {
-        const adminDoc = await getDoc(doc(db, 'admins', user.uid));
-        setIsAdmin(adminDoc.exists());
-      } catch {
-        setIsAdmin(false);
-      } finally {
-        setAuthReady(true);
-      }
+      setIsSuperAdmin(superMatch);
+      setAuthReady(true);
     });
 
     return unsub;
@@ -86,7 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         firebaseUser,
         authReady,
-        isAdmin,
+        isSuperAdmin,
         authError,
         signingIn,
         signInWithGoogle,

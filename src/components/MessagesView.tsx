@@ -6,6 +6,7 @@ import {
   UserProfile,
 } from '../data/campusData';
 import { Avatar } from './Avatar';
+import { ConnectionActionControls } from './ConnectionActionControls';
 
 interface MessagesViewProps {
   currentUid: string;
@@ -16,8 +17,11 @@ interface MessagesViewProps {
   members: UserProfile[];
   onSendMessage: (conversationId: string, text: string) => void;
   onStartNewConversation: (member: UserProfile) => Promise<string>;
+  onSendConnectionRequest: (memberId: string) => void;
+  onAcceptConnectionRequest: (memberId: string) => void;
+  onRemoveConnection: (memberId: string) => void;
   onStartCall: (callTargetName: string, callTargetAvatar?: string, startWithVideo?: boolean) => void;
-  onNavigate: (route: PageRoute) => void;
+  onNavigate: (route: PageRoute, opts?: { memberId?: string }) => void;
 }
 
 export function MessagesView({
@@ -29,6 +33,9 @@ export function MessagesView({
   members,
   onSendMessage,
   onStartNewConversation,
+  onSendConnectionRequest,
+  onAcceptConnectionRequest,
+  onRemoveConnection,
   onStartCall,
   onNavigate,
 }: MessagesViewProps) {
@@ -42,19 +49,35 @@ export function MessagesView({
   );
   const threadMessages = messages.filter((m) => m.conversationId === activeConv?.id);
   const peerCandidates = members.filter((m) => m.id !== currentUid);
+  const connectedPeers = peerCandidates.filter(
+    (m) => m.connectionDirection === 'connected' || m.connectionStatus === 'connected'
+  );
+  const unconnectedPeers = peerCandidates.filter(
+    (m) => m.connectionDirection !== 'connected' && m.connectionStatus !== 'connected'
+  );
+
+  // Check if active 1:1 conversation peer is still connected
+  const otherParticipantUid = activeConv?.participantUids?.find((u) => u !== currentUid);
+  const activePeerProfile = otherParticipantUid
+    ? members.find((m) => m.id === otherParticipantUid)
+    : undefined;
+  const canSendInActiveConv =
+    !activeConv ||
+    activeConv.isGroup ||
+    !activePeerProfile ||
+    activePeerProfile.connectionDirection === 'connected' ||
+    activePeerProfile.connectionStatus === 'connected';
 
   const handleSend = () => {
     const text = draft.trim();
-    if (!text || !activeConv) return;
+    if (!text || !activeConv || !canSendInActiveConv) return;
     onSendMessage(activeConv.id, text);
     setDraft('');
   };
 
   const handleCallClick = (video: boolean) => {
-    if (!activeConv) return;
-    const targetName = activeConv.name;
-    const targetAvatar = activeConv.avatarUrl;
-    onStartCall(targetName, targetAvatar, video);
+    if (!activeConv || !canSendInActiveConv) return;
+    onStartCall(activeConv.name, activeConv.avatarUrl, video);
   };
 
   return (
@@ -71,7 +94,7 @@ export function MessagesView({
               type="button"
               onClick={() => setNewChatModalOpen(true)}
               aria-label="New conversation"
-              className="inline-flex items-center justify-center w-9 h-9 rounded bg-soft-blue text-on-soft-blue hover:bg-light-primary hover:text-light-on-primary transition-colors duration-state-change"
+              className="inline-flex items-center justify-center w-9 h-9 rounded bg-soft-blue text-on-soft-blue hover:bg-light-primary hover:text-light-on-primary transition-colors duration-state-change cursor-pointer"
             >
               <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
                 edit_square
@@ -93,12 +116,12 @@ export function MessagesView({
             {visibleConversations.length === 0 ? (
               <div className="p-gutter-md flex flex-col gap-2 text-center">
                 <p className="font-body text-body-sm text-light-on-surface-variant">
-                  No conversations yet.
+                  No conversations yet. Connect with peers to start messaging.
                 </p>
                 <button
                   type="button"
                   onClick={() => setNewChatModalOpen(true)}
-                  className="self-center px-3 py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md"
+                  className="self-center px-3 py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
                 >
                   Start a chat
                 </button>
@@ -111,7 +134,7 @@ export function MessagesView({
                     key={conv.id}
                     type="button"
                     onClick={() => onSelectConversation(conv.id)}
-                    className={`p-gutter-md text-left flex items-start gap-gutter-sm transition-colors duration-state-change ${
+                    className={`p-gutter-md text-left flex items-start gap-gutter-sm transition-colors duration-state-change cursor-pointer ${
                       isSelected ? 'bg-soft-blue' : 'hover:bg-light-surface-container-low'
                     }`}
                   >
@@ -180,9 +203,10 @@ export function MessagesView({
               <div className="flex items-center gap-gutter-xs shrink-0">
                 <button
                   type="button"
+                  disabled={!canSendInActiveConv}
                   onClick={() => handleCallClick(false)}
                   aria-label="Start audio call"
-                  className="inline-flex items-center justify-center w-9 h-9 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900"
+                  className="inline-flex items-center justify-center w-9 h-9 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
                     call
@@ -190,9 +214,10 @@ export function MessagesView({
                 </button>
                 <button
                   type="button"
+                  disabled={!canSendInActiveConv}
                   onClick={() => handleCallClick(true)}
                   aria-label="Start video call"
-                  className="inline-flex items-center justify-center w-9 h-9 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900"
+                  className="inline-flex items-center justify-center w-9 h-9 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
                     videocam
@@ -245,29 +270,51 @@ export function MessagesView({
               )}
             </div>
 
-            <footer className="p-gutter-md bg-light-surface border-t border-light-outline-variant flex items-center gap-gutter-sm">
-              <input
-                type="text"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleSend();
-                  }
-                }}
-                placeholder="Write a message..."
-                className="flex-1 px-gutter-md py-2 rounded bg-light-surface-container-low border border-light-outline-variant text-body-md text-light-on-surface placeholder:text-light-muted focus:bg-light-surface focus:border-light-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
-              />
-              <button
-                type="button"
-                onClick={handleSend}
-                aria-label="Send message"
-                className="inline-flex items-center justify-center px-gutter-md py-2 rounded bg-light-primary text-light-on-primary hover:bg-navy-900 font-label text-label-lg transition-colors duration-state-change shrink-0"
-              >
-                Send
-              </button>
-            </footer>
+            {canSendInActiveConv ? (
+              <footer className="p-gutter-md bg-light-surface border-t border-light-outline-variant flex items-center gap-gutter-sm">
+                <input
+                  type="text"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSend();
+                    }
+                  }}
+                  placeholder="Write a message..."
+                  className="flex-1 px-gutter-md py-2 rounded bg-light-surface-container-low border border-light-outline-variant text-body-md text-light-on-surface placeholder:text-light-muted focus:bg-light-surface focus:border-light-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
+                />
+                <button
+                  type="button"
+                  onClick={handleSend}
+                  aria-label="Send message"
+                  className="inline-flex items-center justify-center px-gutter-md py-2 rounded bg-light-primary text-light-on-primary hover:bg-navy-900 font-label text-label-lg transition-colors duration-state-change shrink-0 cursor-pointer"
+                >
+                  Send
+                </button>
+              </footer>
+            ) : (
+              <footer className="p-gutter-md bg-light-surface-container-low border-t border-light-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm">
+                <div className="flex items-start gap-2 min-w-0">
+                  <span className="material-symbols-outlined text-title-md text-light-on-surface-variant shrink-0 mt-0.5" aria-hidden="true">
+                    lock
+                  </span>
+                  <span className="font-body text-body-sm text-light-on-surface-variant">
+                    You are not connected with <strong>{activePeerProfile?.name || activeConv.name}</strong>. Connect to continue messaging.
+                  </span>
+                </div>
+                {activePeerProfile && (
+                  <ConnectionActionControls
+                    member={activePeerProfile}
+                    currentUid={currentUid}
+                    onSendRequest={onSendConnectionRequest}
+                    onAcceptRequest={onAcceptConnectionRequest}
+                    onRemoveConnection={onRemoveConnection}
+                  />
+                )}
+              </footer>
+            )}
           </section>
         ) : (
           <section className="lg:col-span-8 flex flex-col items-center justify-center p-gutter-xl text-center gap-gutter-sm">
@@ -276,12 +323,12 @@ export function MessagesView({
             </span>
             <h2 className="font-title text-title-md text-navy-900">Select or start a conversation</h2>
             <p className="font-body text-body-sm text-light-on-surface-variant max-w-sm">
-              Choose a classmate from the Campus Network to begin messaging in real time.
+              You can message peers you are connected with in your university network.
             </p>
             <button
               type="button"
               onClick={() => setNewChatModalOpen(true)}
-              className="px-gutter-md py-2 rounded bg-light-primary text-light-on-primary font-label text-label-md"
+              className="px-gutter-md py-2 rounded bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
             >
               New message
             </button>
@@ -306,6 +353,15 @@ export function MessagesView({
               )}
               <h2 className="font-title text-title-md text-navy-900">{activeConv.name}</h2>
               <span className="font-body text-body-sm text-light-on-surface-variant">{activeConv.subtitle}</span>
+              {activePeerProfile && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('member-profile', { memberId: activePeerProfile.id })}
+                  className="mt-1 text-light-primary font-label text-label-md hover:underline cursor-pointer"
+                >
+                  View profile
+                </button>
+              )}
             </div>
 
             <div className="flex flex-col gap-gutter-sm">
@@ -336,7 +392,7 @@ export function MessagesView({
                     key={file.name}
                     type="button"
                     onClick={() => onNavigate(file.targetRoute)}
-                    className="p-2.5 rounded bg-light-surface-container-low border border-light-outline-variant flex items-center gap-gutter-sm hover:border-light-primary text-left"
+                    className="p-2.5 rounded bg-light-surface-container-low border border-light-outline-variant flex items-center gap-gutter-sm hover:border-light-primary text-left cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-title-lg text-light-primary" aria-hidden="true">
                       picture_as_pdf
@@ -350,22 +406,27 @@ export function MessagesView({
         )}
       </div>
 
-      {/* New Chat Modal */}
+      {/* New Chat Modal (Connection-Gated) */}
       {newChatModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-navy-900/50 flex items-center justify-center p-4"
           onClick={() => setNewChatModalOpen(false)}
         >
           <div
-            className="w-full max-w-md bg-light-surface border border-light-outline-variant rounded-md shadow-xl p-gutter-lg flex flex-col gap-gutter-md"
+            className="w-full max-w-md bg-light-surface border border-light-outline-variant rounded-md shadow-xl p-gutter-lg flex flex-col gap-gutter-md max-h-[80vh]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-title text-title-lg text-navy-900">Start new conversation</h2>
+              <div className="flex flex-col">
+                <h2 className="font-title text-title-lg text-navy-900">Start new conversation</h2>
+                <span className="font-body text-body-sm text-light-on-surface-variant">
+                  Direct messaging is available with connected peers only.
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => setNewChatModalOpen(false)}
-                className="text-light-on-surface-variant hover:text-navy-900"
+                className="text-light-on-surface-variant hover:text-navy-900 cursor-pointer"
                 aria-label="Close"
               >
                 <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
@@ -373,33 +434,73 @@ export function MessagesView({
                 </span>
               </button>
             </div>
-            <div className="flex flex-col divide-y divide-light-outline-variant max-h-72 overflow-y-auto">
-              {peerCandidates.length === 0 ? (
-                <p className="font-body text-body-sm text-light-on-surface-variant py-3">
-                  No other peers found yet.
-                </p>
-              ) : (
-                peerCandidates.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={async () => {
-                      const targetConvId = await onStartNewConversation(m);
-                      onSelectConversation(targetConvId);
-                      setNewChatModalOpen(false);
-                    }}
-                    className="py-2.5 flex items-center justify-between gap-3 hover:bg-soft-blue px-2 rounded text-left"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Avatar src={m.avatarUrl} name={m.name} initials={m.initials} className="w-9 h-9 rounded-full object-cover shrink-0" />
-                      <div className="flex flex-col min-w-0">
-                        <span className="font-title text-title-sm text-navy-900 truncate">{m.name}</span>
-                        <span className="font-body text-body-sm text-light-on-surface-variant truncate">{m.subtitle}</span>
+
+            <div className="flex flex-col gap-gutter-md overflow-y-auto pr-1">
+              {/* Connected Peers */}
+              <div className="flex flex-col gap-1">
+                <span className="font-label text-label-md text-navy-900">
+                  Connected peers ({connectedPeers.length})
+                </span>
+                {connectedPeers.length === 0 ? (
+                  <p className="font-body text-body-sm text-light-on-surface-variant py-2">
+                    No connected peers yet. Send or accept a connection request below to message them.
+                  </p>
+                ) : (
+                  <div className="flex flex-col divide-y divide-light-outline-variant">
+                    {connectedPeers.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={async () => {
+                          const targetConvId = await onStartNewConversation(m);
+                          onSelectConversation(targetConvId);
+                          setNewChatModalOpen(false);
+                        }}
+                        className="py-2.5 flex items-center justify-between gap-3 hover:bg-soft-blue px-2 rounded text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar src={m.avatarUrl} name={m.name} initials={m.initials} className="w-9 h-9 rounded-full object-cover shrink-0" />
+                          <div className="flex flex-col min-w-0">
+                            <span className="font-title text-title-sm text-navy-900 truncate">{m.name}</span>
+                            <span className="font-body text-body-sm text-light-on-surface-variant truncate">{m.subtitle}</span>
+                          </div>
+                        </div>
+                        <span className="px-3 py-1 rounded bg-light-primary text-light-on-primary font-label text-label-md shrink-0">
+                          Message
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Unconnected Peers (Connect first) */}
+              {unconnectedPeers.length > 0 && (
+                <div className="flex flex-col gap-1 pt-gutter-sm border-t border-light-outline-variant">
+                  <span className="font-label text-label-md text-light-on-surface-variant">
+                    Connect first to message ({unconnectedPeers.length})
+                  </span>
+                  <div className="flex flex-col divide-y divide-light-outline-variant">
+                    {unconnectedPeers.map((m) => (
+                      <div key={m.id} className="py-2.5 flex items-center justify-between gap-3 px-1">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar src={m.avatarUrl} name={m.name} initials={m.initials} className="w-9 h-9 rounded-full object-cover shrink-0" />
+                          <div className="flex flex-col min-w-0">
+                            <span className="font-title text-title-sm text-navy-900 truncate">{m.name}</span>
+                            <span className="font-body text-body-sm text-light-on-surface-variant truncate">{m.subtitle}</span>
+                          </div>
+                        </div>
+                        <ConnectionActionControls
+                          member={m}
+                          currentUid={currentUid}
+                          onSendRequest={onSendConnectionRequest}
+                          onAcceptRequest={onAcceptConnectionRequest}
+                          onRemoveConnection={onRemoveConnection}
+                        />
                       </div>
-                    </div>
-                    <span className="font-label text-label-md text-light-primary shrink-0">Message</span>
-                  </button>
-                ))
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
           </div>

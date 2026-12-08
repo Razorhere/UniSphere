@@ -26,7 +26,7 @@ export function SignInView({
             <span className="font-title text-title-lg text-on-navy-900 tracking-tight">unisphere</span>
           </div>
           <span className="px-3 py-1 rounded-full bg-navy-800 text-ice-200 font-label text-label-md">
-            Campus Platform
+            Multi-Campus Platform
           </span>
         </header>
 
@@ -36,7 +36,7 @@ export function SignInView({
               Your campus. Connected.
             </h1>
             <p className="font-body text-body-lg text-ice-200 max-w-prose text-pretty">
-              People, academics, communities and opportunities — all in one live workspace.
+              Dedicated, isolated workspaces for every university — connecting students, faculty administrators, clubs, and academics in real time.
             </p>
           </div>
 
@@ -62,24 +62,26 @@ export function SignInView({
             </svg>
             <div className="grid grid-cols-3 gap-gutter-md pt-gutter-sm border-t border-navy-900">
               <div className="flex flex-col">
-                <span className="font-title text-title-sm text-on-navy-900">Academics</span>
-                <span className="font-body text-body-sm text-ice-200">Timetables &amp; PYQs</span>
+                <span className="font-title text-title-sm text-on-navy-900">Isolated Campuses</span>
+                <span className="font-body text-body-sm text-ice-200">Separate university spaces</span>
               </div>
               <div className="flex flex-col">
-                <span className="font-title text-title-sm text-on-navy-900">Network</span>
-                <span className="font-body text-body-sm text-ice-200">Seniors, peers &amp; alumni</span>
+                <span className="font-title text-title-sm text-on-navy-900">Verified Network</span>
+                <span className="font-body text-body-sm text-ice-200">Connect before messaging</span>
               </div>
               <div className="flex flex-col">
-                <span className="font-title text-title-sm text-on-navy-900">Unisphere AI</span>
-                <span className="font-body text-body-sm text-ice-200">Grounded campus help</span>
+                <span className="font-title text-title-sm text-on-navy-900">Faculty &amp; Clubs</span>
+                <span className="font-body text-body-sm text-ice-200">Approved admin governance</span>
               </div>
             </div>
           </div>
         </div>
 
         <footer className="flex flex-wrap items-center justify-between gap-gutter-sm text-ice-200">
-          <span className="font-body text-body-sm">Currently supporting Bengal College of Engineering and Technology (BCET)</span>
-          <span className="font-label text-label-md">Student-built workspace</span>
+          <span className="font-body text-body-sm">
+            Isolated spaces for BCET &amp; NIT Durgapur
+          </span>
+          <span className="font-label text-label-md">Student &amp; Faculty Workspace</span>
         </footer>
       </section>
 
@@ -89,7 +91,7 @@ export function SignInView({
           <header className="flex flex-col gap-gutter-xs">
             <h2 className="font-headline text-headline-md text-navy-900">Sign in to Unisphere</h2>
             <p className="font-body text-body-md text-light-on-surface-variant">
-              Use your Google account to access your verified campus workspace with real-time sync.
+              Students sign in with Google and choose their university during onboarding. Teachers can log in or apply for admin access via the Teacher Portal.
             </p>
           </header>
 
@@ -110,12 +112,23 @@ export function SignInView({
               type="button"
               disabled={signingIn}
               onClick={onContinueWithGoogle}
-              className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-3 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-navy-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2 transition-colors duration-state-change disabled:opacity-60 cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-3 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-navy-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2 transition-colors duration-state-change disabled:opacity-60 cursor-pointer whitespace-nowrap"
             >
               <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-light-surface text-navy-900 font-title text-title-sm" aria-hidden="true">
                 G
               </span>
-              <span>{signingIn ? 'Signing in with Google...' : 'Continue with Google'}</span>
+              <span>{signingIn ? 'Signing in with Google...' : 'Student Sign-In with Google'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onAdminSignIn}
+              className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-3 rounded bg-light-surface border border-light-outline-variant text-navy-900 hover:bg-soft-blue font-label text-label-lg transition-colors duration-state-change cursor-pointer whitespace-nowrap"
+            >
+              <span className="material-symbols-outlined text-title-md text-light-primary" aria-hidden="true">
+                admin_panel_settings
+              </span>
+              <span>Teacher / Admin Portal</span>
             </button>
 
             <div className="p-gutter-md rounded bg-soft-blue border border-light-outline-variant flex items-start gap-gutter-sm">
@@ -123,25 +136,18 @@ export function SignInView({
                 verified_user
               </span>
               <div className="flex flex-col gap-gutter-xs">
-                <span className="font-title text-title-sm text-navy-900">Role-based campus access</span>
+                <span className="font-title text-title-sm text-navy-900">Strict university separation</span>
                 <p className="font-body text-body-sm text-light-on-surface-variant">
-                  First-time students complete academic onboarding to join BCET directories, clubs, and resources. Campus Admins receive automatic role access upon Google Sign-In.
+                  Each university keeps its own private database space for clubs, messages, resources, and directories. New teachers request admin approval from existing university admins.
                 </p>
               </div>
             </div>
           </div>
 
-          <footer className="pt-gutter-md border-t border-light-outline-variant flex flex-col gap-gutter-sm">
+          <footer className="pt-gutter-md border-t border-light-outline-variant">
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              Unisphere is an independent campus collaboration platform and does not claim official endorsement from BCET.
+              Unisphere is an independent campus collaboration platform supporting separate workspaces per institution.
             </p>
-            <button
-              type="button"
-              onClick={onAdminSignIn}
-              className="self-start text-light-primary font-label text-label-md hover:underline cursor-pointer"
-            >
-              Administrator portal →
-            </button>
           </footer>
         </article>
       </main>

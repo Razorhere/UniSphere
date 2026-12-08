@@ -6,6 +6,8 @@ interface SettingsViewProps {
   currentUser: UserProfile;
   privateAccount: PrivateAccountSettings | null;
   isAdmin: boolean;
+  isSuperAdmin: boolean;
+  institutionLocked: boolean;
   institutions: Institution[];
   activeInstitution: Institution;
   themeMode: ThemeMode;
@@ -30,6 +32,8 @@ export function SettingsView({
   currentUser,
   privateAccount,
   isAdmin,
+  isSuperAdmin,
+  institutionLocked,
   institutions,
   activeInstitution,
   themeMode,
@@ -44,7 +48,6 @@ export function SettingsView({
   const [activeTab, setActiveTab] = useState<(typeof SETTINGS_TABS)[number]>('Appearance & Privacy');
   const [savedNotice, setSavedNotice] = useState(false);
 
-  const allowNonConnDM = privateAccount?.allowDirectMessages ?? true;
   const showInDirectory = privateAccount?.showProfileInDirectory ?? true;
   const emailNotifications = privateAccount?.emailNotifications ?? true;
 
@@ -208,25 +211,19 @@ export function SettingsView({
 
           <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
             <h2 className="font-title text-title-lg text-navy-900">Privacy &amp; Institution</h2>
-            <label className="flex items-center justify-between gap-gutter-md pb-gutter-md border-b border-light-outline-variant cursor-pointer">
+            <div className="flex items-center justify-between gap-gutter-md pb-gutter-md border-b border-light-outline-variant">
               <div className="flex flex-col">
                 <span className="font-title text-title-sm text-navy-900">
-                  Allow direct messages from non-connections
+                  Connection-gated direct messaging
                 </span>
                 <span className="font-body text-body-sm text-light-on-surface-variant">
-                  When off, only connected peers and club coordinators can message you directly.
+                  Only mutually connected peers in {activeInstitution.shortName} can start or exchange direct messages.
                 </span>
               </div>
-              <input
-                type="checkbox"
-                checked={allowNonConnDM}
-                onChange={(e) => {
-                  onUpdatePrivateSettings({ allowDirectMessages: e.target.checked });
-                  flashSaved();
-                }}
-                className="rounded border-light-outline-variant text-light-primary"
-              />
-            </label>
+              <span className="font-label text-label-md text-on-success-container shrink-0">
+                Enforced
+              </span>
+            </div>
 
             <label className="flex items-center justify-between gap-gutter-md pb-gutter-md border-b border-light-outline-variant cursor-pointer">
               <div className="flex flex-col">
@@ -318,28 +315,42 @@ export function SettingsView({
         <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
           <h2 className="font-title text-title-lg text-navy-900">Connected Institution</h2>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
-            <div className="flex flex-col">
+            <div className="flex flex-col gap-0.5">
               <span className="font-title text-title-sm text-navy-900">{activeInstitution.fullName}</span>
               <span className="font-body text-body-sm text-light-on-surface-variant">{activeInstitution.campus}</span>
+              {!isSuperAdmin && institutionLocked && (
+                <span className="font-body text-body-sm text-light-on-surface-variant pt-1">
+                  Locked to {activeInstitution.shortName} for strict cross-university isolation.
+                </span>
+              )}
             </div>
-            <select
-              aria-label="Switch active institution"
-              value={activeInstitution.id}
-              onChange={(e) => {
-                const inst = institutions.find((i) => i.id === e.target.value);
-                if (inst) {
-                  onSelectInstitution(inst);
-                  flashSaved();
-                }
-              }}
-              className="px-gutter-md py-2 rounded bg-light-surface border border-light-outline-variant font-label text-label-md text-navy-900"
-            >
-              {institutions.map((inst) => (
-                <option key={inst.id} value={inst.id}>
-                  {inst.shortName} — {inst.campus}
-                </option>
-              ))}
-            </select>
+            {isSuperAdmin ? (
+              <select
+                aria-label="Switch active institution"
+                value={activeInstitution.id}
+                onChange={(e) => {
+                  const inst = institutions.find((i) => i.id === e.target.value);
+                  if (inst) {
+                    onSelectInstitution(inst);
+                    flashSaved();
+                  }
+                }}
+                className="px-gutter-md py-2 rounded bg-light-surface border border-light-outline-variant font-label text-label-md text-navy-900"
+              >
+                {institutions.map((inst) => (
+                  <option key={inst.id} value={inst.id}>
+                    {inst.shortName} — {inst.campus}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-soft-blue text-on-soft-blue font-label text-label-md shrink-0">
+                <span className="material-symbols-outlined text-title-sm" aria-hidden="true">
+                  lock
+                </span>
+                <span>{activeInstitution.shortName} Isolated</span>
+              </span>
+            )}
           </div>
         </article>
       )}
@@ -350,15 +361,19 @@ export function SettingsView({
           <h2 className="font-title text-title-lg text-navy-900">Session &amp; Administration</h2>
           <p className="font-body text-body-sm text-light-on-surface-variant">
             Signed in via Google as {privateAccount?.email || currentUser.name}.{' '}
-            {isAdmin ? 'Your account has verified Campus Administrator permissions.' : 'Standard campus member role.'}
+            {isSuperAdmin
+              ? 'Global Super-Admin role across all campuses.'
+              : isAdmin
+                ? `Verified Teacher / Campus Administrator for ${activeInstitution.shortName}.`
+                : `Student member in ${activeInstitution.shortName}.`}
           </p>
           <div className="flex flex-wrap items-center gap-gutter-sm">
             <button
               type="button"
               onClick={() => onNavigate(isAdmin ? 'admin' : 'admin-login')}
-              className="px-gutter-md py-2 rounded bg-navy-900 text-on-navy-900 font-label text-label-md hover:opacity-90"
+              className="px-gutter-md py-2 rounded bg-navy-900 text-on-navy-900 font-label text-label-md hover:opacity-90 cursor-pointer"
             >
-              {isAdmin ? 'Open Admin Panel' : 'Administrator Portal'}
+              {isAdmin ? 'Open Admin Panel' : 'Teacher / Admin Portal'}
             </button>
             <button
               type="button"

@@ -62,6 +62,7 @@ export interface UserProfile {
   mutualConnections: number;
   totalConnections: number;
   connectionStatus: 'connect' | 'pending' | 'connected';
+  connectionDirection?: 'none' | 'outgoing_pending' | 'incoming_pending' | 'connected';
   projects: Array<{
     title: string;
     tag: string;
@@ -170,6 +171,17 @@ export interface ClubMessage {
   };
 }
 
+export interface ClubAnnouncement {
+  id: string;
+  clubId: string;
+  title: string;
+  body: string;
+  authorUid: string;
+  authorName: string;
+  authorRole: 'Student Manager' | 'Campus Admin';
+  time: string;
+}
+
 export interface ConversationItem {
   id: string;
   name: string;
@@ -180,6 +192,7 @@ export interface ConversationItem {
   lastTime: string;
   unread: number;
   isGroup: boolean;
+  connectionPairId?: string;
   members: Array<{ name: string; initials: string; avatarUrl?: string }>;
   sharedFiles: Array<{ name: string; targetRoute: PageRoute }>;
   participantUids?: string[];
