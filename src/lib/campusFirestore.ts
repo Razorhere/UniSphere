@@ -116,6 +116,18 @@ function clampStr(value: string | undefined | null, maxLen: number, fallback = '
   return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
 }
 
+function clampSafeUrl(value: string | undefined | null, maxLen = 500): string {
+  const cleaned = (value ?? '').trim();
+  if (!cleaned || cleaned.length > maxLen) return '';
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'https:') return '';
+    return cleaned;
+  } catch {
+    return '';
+  }
+}
+
 function makeInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return 'US';
@@ -300,7 +312,7 @@ export async function getOrCreateUniversityProfile(
 
   const displayName = clampStr(user.displayName || user.email?.split('@')[0] || 'Campus Member', 80);
   const initials = makeInitials(displayName);
-  const avatarUrl = clampStr(user.photoURL || '', 500);
+  const avatarUrl = clampSafeUrl(user.photoURL, 500);
   const role: 'Student' | 'Faculty' | 'Alumni' = opts.roleOverride ?? (opts.isAdmin ? 'Faculty' : 'Student');
   const subtitle =
     role === 'Faculty'
@@ -389,7 +401,7 @@ export async function seedOneExampleCampusData(
 
   const uid = adminUser.uid;
   const adminName = clampStr(adminUser.displayName || 'Campus Admin', 80);
-  const adminAvatar = clampStr(adminUser.photoURL || '', 500);
+  const adminAvatar = clampSafeUrl(adminUser.photoURL, 500);
   const isNit = institutionId === 'nitd';
   const instShort = isNit ? 'NIT DGP' : 'BCET';
 
@@ -2476,7 +2488,7 @@ export async function sendClubGroupMessage(
       senderUid: sender.uid,
       senderName: clampStr(sender.name, 80),
       senderMeta: clampStr(sender.meta, 100),
-      senderAvatar: clampStr(sender.avatarUrl || '', 500),
+      senderAvatar: clampSafeUrl(sender.avatarUrl, 500),
       timeLabel,
       text: cleanText,
       attachmentName: '',
@@ -2563,7 +2575,7 @@ export async function startDirectConversation(
     await setDoc(uniDoc(institutionId, 'conversations', convId), {
       name: clampStr(targetMember.name, 100),
       initials: clampStr(targetMember.initials, 4),
-      avatarUrl: clampStr(targetMember.avatarUrl || '', 500),
+      avatarUrl: clampSafeUrl(targetMember.avatarUrl, 500),
       subtitle: clampStr(targetMember.subtitle, 120),
       lastMessage: 'Started a new conversation',
       lastTime: 'Just now',
@@ -2612,7 +2624,7 @@ export async function sendDirectMessage(
       conversationId,
       senderUid: sender.uid,
       senderName: clampStr(sender.name, 80),
-      senderAvatar: clampStr(sender.avatarUrl || '', 500),
+      senderAvatar: clampSafeUrl(sender.avatarUrl, 500),
       timeLabel,
       text: cleanText,
       createdAt: serverTimestamp(),

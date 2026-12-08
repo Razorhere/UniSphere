@@ -1,34 +1,73 @@
 import 'dotenv/config';
+import fs from 'fs';
 import http from 'http';
 import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Load public Firebase projectId for stateless JWT verification (no IAM required)
+const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
+const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as {
+  projectId?: string;
+};
+
+const firebaseProjectId = firebaseConfig.projectId || '';
+if (!firebaseProjectId || firebaseProjectId === 'remixed-project-id') {
+  throw new Error('Firebase projectId is not configured in firebase-applet-config.json.');
+}
+
+const adminApp = getApps().length
+  ? getApp()
+  : initializeApp({ projectId: firebaseProjectId });
+const adminAuth = getAuth(adminApp);
+
 const CAMPUS_CONTEXT = `
-You are Unisphere AI, the campus workspace assistant for Bengal College of Engineering and Technology (BCET), Durgapur Campus.
-Help students navigate courses, timetables, study resources, previous-year question papers, campus clubs, and opportunities.
+You are Unisphere AI, the campus workspace assistant for Unisphere universities (Bengal College of Engineering and Technology - BCET, and NIT Durgapur).
+Help students and faculty navigate courses, timetables, study resources, previous-year question papers, campus clubs, and opportunities.
 Rules:
 - Keep answers concise, accurate, and student-friendly with clean plain formatting.
-- Remind users that official schedules, resources, and club updates live in their Unisphere workspace tabs.
+- Remind users that official schedules, resources, and club updates live in their isolated university Unisphere workspace tabs.
 - Never fabricate personal contact details, private student records, or unauthorized institutional announcements.
 `;
 
-// ---- Lightweight In-Memory Rate Limiter ----
+// ---- Bounded In-Memory Rate Limiter (Prevents Memory Exhaustion) ----
 interface RateBucket {
   count: number;
   resetAt: number;
 }
+const MAX_RATE_BUCKETS = 5000;
 const rateBuckets = new Map<string, RateBucket>();
+
+function pruneExpiredBuckets(now: number) {
+  for (const [key, bucket] of rateBuckets) {
+    if (bucket.resetAt <= now) {
+      rateBuckets.delete(key);
+    }
+  }
+}
 
 function createRateLimiter(windowMs: number, maxRequests: number, keyPrefix: string) {
   return (req: Request, res: Response, next: NextFunction) => {
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const key = `${keyPrefix}:${ip}`;
     const now = Date.now();
+    if (rateBuckets.size >= MAX_RATE_BUCKETS) {
+      pruneExpiredBuckets(now);
+      if (rateBuckets.size >= MAX_RATE_BUCKETS) {
+        const oldestKey = rateBuckets.keys().next().value;
+        if (oldestKey) rateBuckets.delete(oldestKey);
+      }
+    }
+
+    const identity =
+      typeof res.locals.uid === 'string' && res.locals.uid.length > 0
+        ? `uid:${res.locals.uid}`
+        : `ip:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+    const key = `${keyPrefix}:${identity}`;
     const existing = rateBuckets.get(key);
 
     if (!existing || existing.resetAt <= now) {
@@ -47,6 +86,37 @@ function createRateLimiter(windowMs: number, maxRequests: number, keyPrefix: str
   };
 }
 
+// ---- Firebase ID Token Verification Middleware ----
+async function requireVerifiedFirebaseUser(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Sign in required to use Unisphere AI.' });
+    return;
+  }
+
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  if (!idToken || idToken.length > 8192) {
+    res.status(401).json({ error: 'Invalid authentication token.' });
+    return;
+  }
+
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    if (!decoded.email_verified) {
+      res.status(403).json({ error: 'A verified campus email account is required.' });
+      return;
+    }
+    res.locals.uid = decoded.uid;
+    next();
+  } catch {
+    res.status(401).json({ error: 'Your session expired. Please sign in again.' });
+  }
+}
+
 async function createServer() {
   const app = express();
   const httpServer = http.createServer(app);
@@ -54,6 +124,15 @@ async function createServer() {
 
   app.disable('x-powered-by');
   app.use(express.json({ limit: '64kb' }));
+
+  // Handle malformed JSON payloads safely without leaking stack traces
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+    next(err);
+  });
 
   // Baseline security headers (avoid X-Frame-Options because preview runs in an iframe)
   app.use((_req, res, next) => {
@@ -65,8 +144,8 @@ async function createServer() {
 
   const aiRateLimiter = createRateLimiter(60 * 1000, 20, 'ai');
 
-  // ---- Unisphere AI Chat Endpoint ----
-  app.post('/api/ai/chat', aiRateLimiter, async (req, res) => {
+  // ---- Authenticated Unisphere AI Chat Endpoint ----
+  app.post('/api/ai/chat', requireVerifiedFirebaseUser, aiRateLimiter, async (req, res) => {
     const body = req.body as { messages?: unknown };
     if (!body || !Array.isArray(body.messages) || body.messages.length === 0) {
       res.status(400).json({ error: 'A non-empty messages array is required.' });

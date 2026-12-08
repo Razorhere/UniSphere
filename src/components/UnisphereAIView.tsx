@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { PageRoute } from '../data/campusData';
+import { auth } from '../lib/firebase';
 
 interface SourceCitation {
   title: string;
@@ -110,9 +111,18 @@ export function UnisphereAIView({
     setLoading(true);
 
     try {
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        throw new Error('Please sign in with your campus account to use Unisphere AI.');
+      }
+      const idToken = await currentUser.getIdToken();
+
       const response = await fetch('/api/ai/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           messages: nextHistory.map((m) => ({
             role: m.role,

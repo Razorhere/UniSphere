@@ -65,6 +65,36 @@ service cloud.firestore {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
+    function isValidSafeUrl(val) {
+      return val is string && (
+        val == '' ||
+        (val.size() <= 500 && val.matches('^https://[^\\s<>"\'\\\\]+$'))
+      );
+    }
+
+    function isAdminForUserUniversity(userId) {
+      return (
+        exists(/databases/$(database)/documents/users/$(userId)/private/account) &&
+        isUniversityAdmin(get(/databases/$(database)/documents/users/$(userId)/private/account).data.institutionId)
+      ) || (
+        isUniversityAdmin('bcet') &&
+        exists(/databases/$(database)/documents/universities/bcet/adminRequests/$(userId))
+      ) || (
+        isUniversityAdmin('nitd') &&
+        exists(/databases/$(database)/documents/universities/nitd/adminRequests/$(userId))
+      );
+    }
+
+    function canApplyToUniversity(instId) {
+      return isValidInstitutionId(instId) && (
+        isSuperAdmin() ||
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)/private/account) ||
+        !('institutionLocked' in get(/databases/$(database)/documents/users/$(request.auth.uid)/private/account).data) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)/private/account).data.institutionLocked == false ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)/private/account).data.institutionId == instId
+      );
+    }
+
     function isValidStringList(val, maxItems) {
       return val is list && val.size() <= maxItems &&
         (val.size() == 0 || (val[0] is string && val[0].size() <= 120));
@@ -108,7 +138,7 @@ service cloud.firestore {
         isValidInstitutionId(data.institutionId) &&
         isValidString(data.name, 1, 80) &&
         isValidString(data.initials, 1, 4) &&
-        isValidString(data.avatarUrl, 0, 500) &&
+        isValidSafeUrl(data.avatarUrl) &&
         isValidString(data.department, 1, 100) &&
         isValidString(data.departmentCode, 1, 16) &&
         isValidString(data.program, 1, 40) &&
@@ -392,7 +422,7 @@ service cloud.firestore {
         isValidId(data.senderUid) &&
         isValidString(data.senderName, 1, 80) &&
         isValidString(data.senderMeta, 0, 100) &&
-        isValidString(data.senderAvatar, 0, 500) &&
+        isValidSafeUrl(data.senderAvatar) &&
         isValidString(data.timeLabel, 1, 30) &&
         isValidString(data.text, 1, 2000) &&
         isValidString(data.attachmentName, 0, 120) &&
@@ -420,7 +450,7 @@ service cloud.firestore {
         data.keys().hasOnly(['name', 'initials', 'avatarUrl', 'subtitle', 'lastMessage', 'lastTime', 'isGroup', 'connectionPairId', 'participantUids', 'memberSummaries', 'sharedFiles', 'createdBy', 'createdAt', 'updatedAt']) &&
         isValidString(data.name, 1, 100) &&
         isValidString(data.initials, 1, 4) &&
-        isValidString(data.avatarUrl, 0, 500) &&
+        isValidSafeUrl(data.avatarUrl) &&
         isValidString(data.subtitle, 0, 120) &&
         isValidString(data.lastMessage, 0, 200) &&
         isValidString(data.lastTime, 0, 30) &&
@@ -443,7 +473,7 @@ service cloud.firestore {
         isValidId(data.conversationId) &&
         isValidId(data.senderUid) &&
         isValidString(data.senderName, 1, 80) &&
-        isValidString(data.senderAvatar, 0, 500) &&
+        isValidSafeUrl(data.senderAvatar) &&
         isValidString(data.timeLabel, 1, 30) &&
         isValidString(data.text, 1, 2000) &&
         data.createdAt is timestamp;
@@ -539,8 +569,7 @@ service cloud.firestore {
         incoming().recipientUid == userId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (isOwner(userId) || isSuperAdmin() ||
-          isUniversityAdmin('bcet') || isUniversityAdmin('nitd'));
+        (isOwner(userId) || isSuperAdmin() || isAdminForUserUniversity(userId));
       allow update: if isVerifiedUser() && isValidId(userId) && isValidId(notifId) &&
         isValidNotification(incoming()) &&
         incoming().recipientUid == existing().recipientUid &&
@@ -577,7 +606,7 @@ service cloud.firestore {
           (isOwner(userId) || isUniversityAdmin(institutionId));
         allow list: if isValidInstitutionId(institutionId) && isUniversityAdmin(institutionId);
         allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(userId) &&
-          isOwner(userId) && isValidAdminRequest(incoming()) &&
+          isOwner(userId) && canApplyToUniversity(institutionId) && isValidAdminRequest(incoming()) &&
           incoming().uid == userId &&
           incoming().institutionId == institutionId &&
           incoming().status == 'pending' &&
@@ -593,6 +622,8 @@ service cloud.firestore {
             (isUniversityAdmin(institutionId) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt'])) ||
             (isOwner(userId) &&
+              canApplyToUniversity(institutionId) &&
+              existing().status != 'approved' &&
               incoming().status == 'pending' &&
               incoming().reviewedBy == '' &&
               incoming().diff(existing()).affectedKeys().hasOnly([
@@ -986,12 +1017,14 @@ service cloud.firestore {
           (request.auth.uid in existing().participantUids || isUniversityAdmin(institutionId));
         allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidPairId(connectionId) &&
           belongsToUniversity(institutionId) && isValidConnection(incoming()) &&
-          (connectionId == incoming().fromUid + '__' + incoming().toUid ||
-            connectionId == incoming().toUid + '__' + incoming().fromUid) &&
+          (incoming().fromUid < incoming().toUid
+            ? connectionId == incoming().fromUid + '__' + incoming().toUid
+            : connectionId == incoming().toUid + '__' + incoming().fromUid) &&
           incoming().fromUid == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time && (
-            incoming().status == 'pending' ||
+            (incoming().status == 'pending' &&
+              exists(/databases/$(database)/documents/universities/$(institutionId)/profiles/$(incoming().toUid))) ||
             isUniversityAdmin(institutionId)
           );
         allow update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidPairId(connectionId) &&
@@ -1038,7 +1071,7 @@ service cloud.firestore {
           request.auth.uid in existing().participantUids &&
           incoming().participantUids == existing().participantUids &&
           isConnectedPair(institutionId, existing().connectionPairId) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastTime', 'sharedFiles', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastTime', 'updatedAt']);
         allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(conversationId) &&
           belongsToUniversity(institutionId) &&
           (existing().createdBy == request.auth.uid || isUniversityAdmin(institutionId));
