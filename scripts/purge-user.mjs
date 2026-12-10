@@ -94,7 +94,7 @@ async function deleteSingleDoc(label, docRef) {
 async function purgeUser(uid) {
   console.log(`${dryRun ? '[DRY RUN] ' : ''}Purging user ${uid} in project ${PROJECT_ID} (DB: ${DATABASE_ID})`);
 
-  // 1. Private user namespace (account settings, personal tasks, notifications)
+  // 1. Private user namespace
   const userRootRef = db.doc(`users/${uid}`);
   if (dryRun) {
     const subcols = await userRootRef.listCollections();

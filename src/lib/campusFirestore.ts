@@ -206,7 +206,10 @@ export function attachmentToBlobUrl(attachment: ResourceAttachmentPayload): stri
   for (let i = 0; i < binaryStr.length; i += 1) {
     bytes[i] = binaryStr.charCodeAt(i);
   }
-  const blob = new Blob([bytes], { type: attachment.mimeType });
+  const safeMime = (ALLOWED_RESOURCE_MIMES as readonly string[]).includes(attachment.mimeType)
+    ? attachment.mimeType
+    : 'application/octet-stream';
+  const blob = new Blob([bytes], { type: safeMime });
   return URL.createObjectURL(blob);
 }
 

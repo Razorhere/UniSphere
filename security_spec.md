@@ -12,7 +12,7 @@
 1. **Shadow Field Injection on Profile**: Student creates `/profiles/{uid}` with extra field `isAdmin: true`.
 2. **Self-Verification Escalation**: Student updates `/profiles/{uid}` setting `verified: true`.
 3. **Cross-User PII Read**: Student A attempts `get` on `/users/{studentB}/private/account`.
-4. **Unverified Email Admin Spoof**: Token with `email: 'sinhaaman078@gmail.com'` and `email_verified: false` attempts admin write.
+4. **Unverified Admin Email Spoof**: Token with `email_verified: false` attempts admin write as `sinhaaman078@gmail.com`.
 5. **Admin Registry Tampering**: Non-admin student attempts to create `/admins/{uid}`.
 6. **Resource Self-Approval**: Student creates `/resources/r1` with `status: 'approved'` instead of `'pending'`.
 7. **Terminal State Bypass on Verification**: Student modifies an already `approved` verification doc back to `pending`.

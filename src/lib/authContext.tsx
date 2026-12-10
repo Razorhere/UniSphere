@@ -18,29 +18,21 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
-      if (!user) {
-        setIsSuperAdmin(false);
-        setAuthReady(true);
-        return;
-      }
-
-      const superMatch =
-        Boolean(user.emailVerified) &&
-        (user.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
-
-      setIsSuperAdmin(superMatch);
       setAuthReady(true);
     });
-
-    return unsub;
+    return () => unsub();
   }, []);
+
+  const isSuperAdmin = Boolean(
+    firebaseUser?.emailVerified &&
+      firebaseUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+  );
 
   const signInWithGoogle = async (): Promise<boolean> => {
     setSigningIn(true);
