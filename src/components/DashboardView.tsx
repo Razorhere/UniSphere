@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AnnouncementItem,
   AssignmentItem,
@@ -60,6 +60,28 @@ export function DashboardView({
   onDeleteAnnouncement,
 }: DashboardViewProps) {
   const firstName = currentUser.name.split(' ')[0];
+  const [now, setNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const hour = now.getHours();
+  const greeting =
+    hour >= 5 && hour < 12
+      ? 'Good morning'
+      : hour >= 12 && hour < 17
+        ? 'Good afternoon'
+        : hour >= 17 && hour < 21
+          ? 'Good evening'
+          : 'Good night';
+
+  const todayLabel = now.toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
   const suggestedPeers = members
     .filter((m) => m.id !== currentUser.id)
     .sort((a, b) =>
@@ -201,9 +223,11 @@ export function DashboardView({
       {/* Page Header */}
       <section className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter-md">
         <div className="flex flex-col gap-gutter-xs">
-          <h1 className="font-headline text-headline-lg text-navy-900">Good morning, {firstName}</h1>
+          <h1 className="font-headline text-headline-lg text-navy-900">
+            {greeting}, {firstName}
+          </h1>
           <p className="font-body text-body-md text-light-on-surface-variant">
-            Monday, Dec 7 • {currentUser.program} {currentUser.departmentCode}, {currentUser.semester} • {activeInstitution.shortName}
+            {todayLabel} • {currentUser.program} {currentUser.departmentCode}, {currentUser.semester} • {activeInstitution.shortName}
           </p>
         </div>
 
