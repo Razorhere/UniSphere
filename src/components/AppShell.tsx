@@ -13,7 +13,7 @@ import { Avatar } from './Avatar';
 
 interface AppShellProps {
   activeRoute: PageRoute;
-  onNavigate: (route: PageRoute, opts?: { memberId?: string; clubId?: string; aiPrompt?: string }) => void;
+  onNavigate: (route: PageRoute, opts?: { memberId?: string; clubId?: string }) => void;
   currentUser: UserProfile;
   isAdmin: boolean;
   isSuperAdmin: boolean;
@@ -391,26 +391,6 @@ export function AppShell({
             </button>
           </div>
 
-          {/* ASSISTANT */}
-          <div className="flex flex-col gap-gutter-xs">
-            <span className="px-gutter-sm font-label text-label-md text-ice-200">Assistant</span>
-            <button type="button" onClick={() => onNavigate('ai')} className={navLinkClass('ai')}>
-              {isNavActive('ai') && (
-                <span className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-full bg-sky-400" aria-hidden="true" />
-              )}
-              <span className="flex items-center gap-gutter-sm">
-                <span
-                  className="material-symbols-outlined text-title-lg text-sky-400"
-                  style={isNavActive('ai') ? { fontVariationSettings: "'FILL' 1" } : undefined}
-                  aria-hidden="true"
-                >
-                  auto_awesome
-                </span>
-                <span>Unisphere AI</span>
-              </span>
-            </button>
-          </div>
-
           {/* PERSONAL */}
           <div className="flex flex-col gap-gutter-xs">
             <span className="px-gutter-sm font-label text-label-md text-ice-200">Personal</span>
@@ -443,22 +423,6 @@ export function AppShell({
                   settings
                 </span>
                 <span>Settings</span>
-              </span>
-            </button>
-
-            <button type="button" onClick={() => onNavigate('states')} className={navLinkClass('states')}>
-              {isNavActive('states') && (
-                <span className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-full bg-sky-400" aria-hidden="true" />
-              )}
-              <span className="flex items-center gap-gutter-sm">
-                <span
-                  className={`material-symbols-outlined text-title-lg ${isNavActive('states') ? 'text-sky-400' : 'text-ice-200'}`}
-                  style={isNavActive('states') ? { fontVariationSettings: "'FILL' 1" } : undefined}
-                  aria-hidden="true"
-                >
-                  layers
-                </span>
-                <span>Workflow States</span>
               </span>
             </button>
           </div>
@@ -780,18 +744,18 @@ export function AppShell({
                 <div className="absolute right-0 mt-2 w-72 z-40 rounded-md bg-light-surface border border-light-outline-variant shadow-lg p-4 flex flex-col gap-2.5">
                   <span className="font-title text-title-sm text-navy-900">Campus Workspace Help</span>
                   <p className="font-body text-body-sm text-light-on-surface-variant">
-                    Need help finding syllabi, PYQs, or club channels? Ask Unisphere AI or review your onboarding setup.
+                    Need help finding syllabi, PYQs, or updating your campus profile? Jump directly to Resources or review your onboarding setup.
                   </p>
                   <div className="flex items-center gap-2 pt-1">
                     <button
                       type="button"
                       onClick={() => {
                         setHelpOpen(false);
-                        onNavigate('ai');
+                        onNavigate('resources');
                       }}
                       className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md"
                     >
-                      Ask Unisphere AI
+                      Resource Library
                     </button>
                     <button
                       type="button"
@@ -1067,7 +1031,7 @@ export function AppShell({
           onClick={() => setMoreDrawerOpen((v) => !v)}
           className={`flex flex-col items-center justify-center py-1 rounded ${
             moreDrawerOpen ||
-            ['academics', 'task', 'clubs', 'club-detail', 'resources', 'opportunities', 'ai', 'profile', 'settings'].includes(
+            ['academics', 'task', 'clubs', 'club-detail', 'resources', 'opportunities', 'profile', 'settings'].includes(
               activeRoute
             )
               ? 'text-light-primary'
@@ -1107,12 +1071,10 @@ export function AppShell({
                 { route: 'clubs' as PageRoute, icon: 'groups', label: 'Clubs' },
                 { route: 'resources' as PageRoute, icon: 'folder_open', label: 'Resources' },
                 { route: 'opportunities' as PageRoute, icon: 'work', label: 'Opportunities' },
-                { route: 'ai' as PageRoute, icon: 'auto_awesome', label: 'Unisphere AI' },
                 { route: 'notifications' as PageRoute, icon: 'notifications', label: 'Notifications' },
                 { route: 'task' as PageRoute, icon: 'sync', label: 'Task Progress' },
                 { route: 'profile' as PageRoute, icon: 'person', label: 'My Profile' },
                 { route: 'settings' as PageRoute, icon: 'settings', label: 'Settings' },
-                { route: 'states' as PageRoute, icon: 'layers', label: 'Workflow States' },
                 { route: 'admin' as PageRoute, icon: 'admin_panel_settings', label: isAdmin ? 'Admin Panel' : 'Teacher Portal' },
               ].map((item) => (
                 <button

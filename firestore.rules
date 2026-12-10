@@ -77,11 +77,15 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/users/$(userId)/private/account) &&
         isUniversityAdmin(get(/databases/$(database)/documents/users/$(userId)/private/account).data.institutionId)
       ) || (
-        isUniversityAdmin('bcet') &&
-        exists(/databases/$(database)/documents/universities/bcet/adminRequests/$(userId))
+        isUniversityAdmin('bcet') && (
+          exists(/databases/$(database)/documents/universities/bcet/adminRequests/$(userId)) ||
+          exists(/databases/$(database)/documents/universities/bcet/admins/$(userId))
+        )
       ) || (
-        isUniversityAdmin('nitd') &&
-        exists(/databases/$(database)/documents/universities/nitd/adminRequests/$(userId))
+        isUniversityAdmin('nitd') && (
+          exists(/databases/$(database)/documents/universities/nitd/adminRequests/$(userId)) ||
+          exists(/databases/$(database)/documents/universities/nitd/admins/$(userId))
+        )
       );
     }
 
@@ -338,9 +342,25 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isAllowedResourceMime(mime) {
+      return mime in [
+        'application/pdf',
+        'text/plain',
+        'text/markdown',
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'application/zip'
+      ];
+    }
+
     function isValidResource(data) {
       return data.keys().hasAll(['title', 'meta', 'year', 'type', 'badgeType', 'status', 'statusLabel', 'statusVariant', 'icon', 'courseCode', 'summary', 'uploaderUid', 'uploaderName', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['title', 'meta', 'year', 'type', 'badgeType', 'status', 'statusLabel', 'statusVariant', 'icon', 'courseCode', 'summary', 'uploaderUid', 'uploaderName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'meta', 'year', 'type', 'badgeType', 'status', 'statusLabel', 'statusVariant', 'icon', 'courseCode', 'summary', 'uploaderUid', 'uploaderName', 'hasAttachment', 'attachmentName', 'attachmentMime', 'attachmentSize', 'createdAt', 'updatedAt']) &&
         isValidString(data.title, 3, 160) &&
         isValidString(data.meta, 3, 200) &&
         data.year in ['1st Year', '2nd Year', '3rd Year', '4th Year'] &&
@@ -354,8 +374,24 @@ service cloud.firestore {
         isValidString(data.summary, 3, 600) &&
         isValidId(data.uploaderUid) &&
         isValidString(data.uploaderName, 1, 80) &&
+        (!('hasAttachment' in data) || data.hasAttachment is bool) &&
+        (!('attachmentName' in data) || isValidString(data.attachmentName, 0, 140)) &&
+        (!('attachmentMime' in data) || (data.attachmentMime == '' || isAllowedResourceMime(data.attachmentMime))) &&
+        (!('attachmentSize' in data) || (data.attachmentSize is int && data.attachmentSize >= 0 && data.attachmentSize <= 512000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidResourceFile(data) {
+      return data.keys().hasAll(['resourceId', 'fileName', 'mimeType', 'sizeBytes', 'base64Data', 'uploaderUid', 'createdAt']) &&
+        data.keys().hasOnly(['resourceId', 'fileName', 'mimeType', 'sizeBytes', 'base64Data', 'uploaderUid', 'createdAt']) &&
+        isValidId(data.resourceId) &&
+        isValidString(data.fileName, 1, 140) &&
+        isAllowedResourceMime(data.mimeType) &&
+        data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 512000 &&
+        data.base64Data is string && data.base64Data.size() >= 1 && data.base64Data.size() <= 720000 &&
+        isValidId(data.uploaderUid) &&
+        data.createdAt is timestamp;
     }
 
     function isValidClub(data) {
@@ -859,11 +895,42 @@ service cloud.firestore {
               existing().status == 'pending' &&
               incoming().status == 'pending' &&
               incoming().statusVariant == 'warning' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'meta', 'year', 'type', 'badgeType', 'icon', 'courseCode', 'summary', 'updatedAt']))
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'meta', 'year', 'type', 'badgeType', 'icon', 'courseCode', 'summary',
+                'hasAttachment', 'attachmentName', 'attachmentMime', 'attachmentSize', 'updatedAt'
+              ]))
           );
         allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(resourceId) &&
           belongsToUniversity(institutionId) &&
           ((existing().uploaderUid == request.auth.uid && existing().status == 'pending') || isUniversityAdmin(institutionId));
+
+        match /files/{fileId} {
+          allow get: if isValidInstitutionId(institutionId) && isValidId(resourceId) && fileId == 'main' &&
+            belongsToUniversity(institutionId) &&
+            exists(/databases/$(database)/documents/universities/$(institutionId)/resources/$(resourceId)) && (
+              isUniversityAdmin(institutionId) ||
+              get(/databases/$(database)/documents/universities/$(institutionId)/resources/$(resourceId)).data.status in ['approved', 'published'] ||
+              get(/databases/$(database)/documents/universities/$(institutionId)/resources/$(resourceId)).data.uploaderUid == request.auth.uid
+            );
+          allow list: if false;
+          allow create, update: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(resourceId) && fileId == 'main' &&
+            belongsToUniversity(institutionId) && isValidResourceFile(incoming()) &&
+            incoming().resourceId == resourceId &&
+            incoming().uploaderUid == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            exists(/databases/$(database)/documents/universities/$(institutionId)/resources/$(resourceId)) && (
+              isUniversityAdmin(institutionId) ||
+              (get(/databases/$(database)/documents/universities/$(institutionId)/resources/$(resourceId)).data.uploaderUid == request.auth.uid &&
+                get(/databases/$(database)/documents/universities/$(institutionId)/resources/$(resourceId)).data.status == 'pending')
+            );
+          allow delete: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(resourceId) && fileId == 'main' &&
+            belongsToUniversity(institutionId) &&
+            exists(/databases/$(database)/documents/universities/$(institutionId)/resources/$(resourceId)) && (
+              isUniversityAdmin(institutionId) ||
+              (get(/databases/$(database)/documents/universities/$(institutionId)/resources/$(resourceId)).data.uploaderUid == request.auth.uid &&
+                get(/databases/$(database)/documents/universities/$(institutionId)/resources/$(resourceId)).data.status == 'pending')
+            );
+        }
       }
 
       // Clubs, Members, Official Announcements & Sub-Group Chats

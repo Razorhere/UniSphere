@@ -20,7 +20,7 @@ interface DashboardViewProps {
   announcements: AnnouncementItem[];
   events: CalendarEvent[];
   members: UserProfile[];
-  onNavigate: (route: PageRoute, opts?: { memberId?: string; clubId?: string; aiPrompt?: string }) => void;
+  onNavigate: (route: PageRoute, opts?: { memberId?: string; clubId?: string }) => void;
   onSendConnectionRequest: (memberId: string) => void;
   onAcceptConnectionRequest: (memberId: string) => void;
   onRemoveConnection: (memberId: string) => void;
@@ -673,56 +673,7 @@ export function DashboardView({
 
         {/* Right Rail (4 cols) */}
         <div className="lg:col-span-4 flex flex-col gap-gutter-lg">
-          {/* 1. Compact Unisphere AI Card */}
-          <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
-            <header className="flex items-center gap-gutter-sm">
-              <span className="inline-flex items-center justify-center w-9 h-9 rounded bg-soft-blue text-light-primary shrink-0">
-                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                  auto_awesome
-                </span>
-              </span>
-              <div className="flex flex-col">
-                <h2 className="font-title text-title-md text-navy-900">Unisphere AI</h2>
-                <span className="font-body text-body-sm text-light-on-surface-variant">
-                  Campus workspace assistant
-                </span>
-              </div>
-            </header>
-
-            <div className="flex flex-col gap-gutter-sm">
-              <p className="font-body text-body-sm text-light-on-surface-variant">
-                Answers are based only on campus schedules and documents you are authorized to access.
-              </p>
-              <div className="flex flex-col gap-gutter-xs">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('ai', { aiPrompt: 'Find DBMS previous-year questions.' })}
-                  className="text-left px-3 py-2 rounded bg-light-surface-container-low hover:bg-soft-blue border border-light-outline-variant text-navy-900 font-body text-body-sm transition-colors duration-state-change"
-                >
-                  &#34;Find DBMS previous-year questions.&#34;
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('ai', { aiPrompt: 'What classes do I have tomorrow?' })}
-                  className="text-left px-3 py-2 rounded bg-light-surface-container-low hover:bg-soft-blue border border-light-outline-variant text-navy-900 font-body text-body-sm transition-colors duration-state-change"
-                >
-                  &#34;What classes do I have tomorrow?&#34;
-                </button>
-              </div>
-            </div>
-
-            <footer className="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-end">
-              <button
-                type="button"
-                onClick={() => onNavigate('ai')}
-                className="inline-flex items-center justify-center gap-1.5 px-gutter-md py-2 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-navy-900 transition-colors duration-state-change"
-              >
-                Open Unisphere AI
-              </button>
-            </footer>
-          </article>
-
-          {/* 2. Upcoming Events */}
+          {/* 1. Upcoming Events */}
           <article className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
             <header className="flex items-center justify-between gap-gutter-sm">
               <h2 className="font-title text-title-md text-navy-900">Upcoming events</h2>

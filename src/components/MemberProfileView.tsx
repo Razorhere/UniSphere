@@ -116,25 +116,6 @@ export function MemberProfileView({
               </button>
               {moreOpen && (
                 <div className="absolute right-0 top-12 z-30 w-52 rounded-md bg-light-surface border border-light-outline-variant shadow-lg p-1.5 flex flex-col">
-                  {isConnected ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreOpen(false);
-                        onNavigate('call', { memberId: member.id });
-                      }}
-                      className="px-3 py-2 rounded text-left hover:bg-soft-blue font-label text-label-md text-navy-900 flex items-center gap-2 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                        call
-                      </span>
-                      <span>Start 1:1 call</span>
-                    </button>
-                  ) : (
-                    <span className="px-3 py-2 font-body text-body-sm text-light-on-surface-variant">
-                      Connect to unlock 1:1 calls
-                    </span>
-                  )}
                   <button
                     type="button"
                     onClick={() => {

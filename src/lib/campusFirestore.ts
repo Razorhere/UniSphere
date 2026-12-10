@@ -94,6 +94,133 @@ export interface AdminRequestRecord {
   reviewedBy: string;
 }
 
+export const MAX_RESOURCE_FILE_BYTES = 512000; // 500 KB raw (~685 KB base64)
+
+export const ALLOWED_RESOURCE_MIMES = [
+  'application/pdf',
+  'text/plain',
+  'text/markdown',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/zip',
+] as const;
+
+export const RESOURCE_FILE_ACCEPT =
+  '.pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.doc,.docx,.ppt,.pptx,.zip';
+
+const EXT_TO_MIME: Record<string, (typeof ALLOWED_RESOURCE_MIMES)[number]> = {
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  zip: 'application/zip',
+};
+
+export interface ResourceAttachmentPayload {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  base64Data: string;
+}
+
+export function formatFileSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  return kb < 10 ? `${kb.toFixed(1)} KB` : `${Math.round(kb)} KB`;
+}
+
+export function isInlinePreviewableMime(mimeType?: string): boolean {
+  return (
+    mimeType === 'application/pdf' ||
+    mimeType === 'image/png' ||
+    mimeType === 'image/jpeg' ||
+    mimeType === 'image/webp'
+  );
+}
+
+export async function readFileAsResourceAttachment(
+  file: File
+): Promise<ResourceAttachmentPayload> {
+  if (!file || file.size <= 0) {
+    throw new Error('Selected file is empty.');
+  }
+  if (file.size > MAX_RESOURCE_FILE_BYTES) {
+    throw new Error('File exceeds the 500 KB upload limit. Please compress the file and try again.');
+  }
+
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const detectedMime =
+    file.type && (ALLOWED_RESOURCE_MIMES as readonly string[]).includes(file.type)
+      ? file.type
+      : EXT_TO_MIME[ext];
+
+  if (!detectedMime || !(ALLOWED_RESOURCE_MIMES as readonly string[]).includes(detectedMime)) {
+    throw new Error(
+      'Unsupported file type. Allowed formats: PDF, PNG, JPG, WEBP, TXT, MD, DOC/DOCX, PPT/PPTX, ZIP.'
+    );
+  }
+
+  const base64Data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      if (commaIdx === -1) {
+        reject(new Error('Could not read file contents.'));
+        return;
+      }
+      resolve(result.slice(commaIdx + 1));
+    };
+    reader.onerror = () => reject(new Error('Failed to read selected file.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (!base64Data || base64Data.length > 720000) {
+    throw new Error('Encoded file is too large to store. Please choose a file under 500 KB.');
+  }
+
+  return {
+    fileName: clampStr(file.name, 140, 'attachment'),
+    mimeType: detectedMime,
+    sizeBytes: file.size,
+    base64Data,
+  };
+}
+
+export function attachmentToBlobUrl(attachment: ResourceAttachmentPayload): string {
+  const binaryStr = window.atob(attachment.base64Data);
+  const bytes = new Uint8Array(binaryStr.length);
+  for (let i = 0; i < binaryStr.length; i += 1) {
+    bytes[i] = binaryStr.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: attachment.mimeType });
+  return URL.createObjectURL(blob);
+}
+
+export function triggerAttachmentDownload(attachment: ResourceAttachmentPayload): void {
+  const url = attachmentToBlobUrl(attachment);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = attachment.fileName || 'resource-file';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
 function uniCol(institutionId: string, ...segments: string[]) {
   return collection(db, 'universities', institutionId, ...(segments as [string, ...string[]]));
 }
@@ -1010,8 +1137,50 @@ export async function decideAdminRequest(
 }
 
 export async function revokeUniversityAdmin(institutionId: string, targetUid: string) {
+  const instInfo = INSTITUTIONS.find((i) => i.id === institutionId) ?? INSTITUTIONS[0];
   try {
-    await deleteDoc(uniDoc(institutionId, 'admins', targetUid));
+    const batch = writeBatch(db);
+    batch.delete(uniDoc(institutionId, 'admins', targetUid));
+
+    const reqRef = uniDoc(institutionId, 'adminRequests', targetUid);
+    const reqSnap = await getDoc(reqRef);
+    if (reqSnap.exists()) {
+      batch.delete(reqRef);
+    }
+
+    const profileRef = uniDoc(institutionId, 'profiles', targetUid);
+    const profileSnap = await getDoc(profileRef);
+    if (profileSnap.exists()) {
+      const p = profileSnap.data();
+      const deptCode = clampStr(String(p.departmentCode || 'CSE'), 16, 'CSE');
+      batch.update(profileRef, {
+        role: 'Student',
+        verified: false,
+        program: 'B.Tech',
+        currentYear: '3rd Year',
+        semester: 'Semester 5',
+        subtitle: clampStr(`B.Tech ${deptCode} • 3rd Year (Sem 5) • ${instInfo.shortName}`, 160),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (!targetUid.startsWith('example_')) {
+      const notifId = makeSafeId('notif');
+      batch.set(doc(db, 'users', targetUid, 'notifications', notifId), {
+        recipientUid: targetUid,
+        icon: 'admin_panel_settings',
+        iconVariant: 'primary',
+        title: `Your Teacher / Admin access for ${instInfo.shortName} was revoked`,
+        meta: 'Campus Administration • Just now',
+        unread: true,
+        targetRoute: 'profile',
+        memberId: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(
       error,
@@ -1300,6 +1469,10 @@ export function subscribeResources(
       summary: String(d.summary || ''),
       uploaderUid: String(d.uploaderUid || ''),
       uploaderName: String(d.uploaderName || ''),
+      hasAttachment: Boolean(d.hasAttachment),
+      attachmentName: d.attachmentName ? String(d.attachmentName) : undefined,
+      attachmentMime: d.attachmentMime ? String(d.attachmentMime) : undefined,
+      attachmentSize: typeof d.attachmentSize === 'number' ? d.attachmentSize : undefined,
       _ts: toMillis(d.createdAt),
     };
   };
@@ -2114,24 +2287,53 @@ export async function deleteCalendarEvent(institutionId: string, id: string) {
   }
 }
 
-// Resources
+// Resources & File Attachments
+export async function getResourceAttachment(
+  institutionId: string,
+  resourceId: string
+): Promise<ResourceAttachmentPayload | null> {
+  try {
+    const snap = await getDoc(uniDoc(institutionId, 'resources', resourceId, 'files', 'main'));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      fileName: String(d.fileName || 'attachment'),
+      mimeType: String(d.mimeType || 'application/octet-stream'),
+      sizeBytes: Number(d.sizeBytes || 0),
+      base64Data: String(d.base64Data || ''),
+    };
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.GET,
+      `universities/${institutionId}/resources/${resourceId}/files/main`
+    );
+  }
+}
+
 export async function saveResource(
   institutionId: string,
   uid: string,
   uploaderName: string,
   isAdmin: boolean,
   input: Omit<ResourceItem, 'id' | 'status' | 'uploaderUid' | 'uploaderName'>,
-  opts?: { existingId?: string; publishDirect?: boolean }
+  opts?: {
+    existingId?: string;
+    publishDirect?: boolean;
+    attachment?: ResourceAttachmentPayload | null;
+    removeAttachment?: boolean;
+  }
 ) {
   const id = opts?.existingId || makeSafeId('res');
   const publishDirect = isAdmin && Boolean(opts?.publishDirect);
   const status = publishDirect ? 'published' : 'pending';
   const statusLabel = publishDirect ? 'Admin Published' : 'Pending review';
   const statusVariant = publishDirect ? 'navy' : 'warning';
+  const att = opts?.attachment ?? null;
 
   try {
     if (opts?.existingId) {
-      await updateDoc(uniDoc(institutionId, 'resources', id), {
+      const updatePayload: Record<string, unknown> = {
         title: clampStr(input.title, 160),
         meta: clampStr(input.meta, 200),
         year: input.year,
@@ -2141,7 +2343,19 @@ export async function saveResource(
         courseCode: clampStr(input.courseCode, 24),
         summary: clampStr(input.summary, 600),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (att) {
+        updatePayload.hasAttachment = true;
+        updatePayload.attachmentName = clampStr(att.fileName, 140);
+        updatePayload.attachmentMime = att.mimeType;
+        updatePayload.attachmentSize = att.sizeBytes;
+      } else if (opts?.removeAttachment) {
+        updatePayload.hasAttachment = false;
+        updatePayload.attachmentName = '';
+        updatePayload.attachmentMime = '';
+        updatePayload.attachmentSize = 0;
+      }
+      await updateDoc(uniDoc(institutionId, 'resources', id), updatePayload);
     } else {
       await setDoc(uniDoc(institutionId, 'resources', id), {
         title: clampStr(input.title, 160),
@@ -2157,9 +2371,31 @@ export async function saveResource(
         summary: clampStr(input.summary, 600),
         uploaderUid: uid,
         uploaderName: clampStr(uploaderName, 80),
+        hasAttachment: Boolean(att),
+        attachmentName: att ? clampStr(att.fileName, 140) : '',
+        attachmentMime: att ? att.mimeType : '',
+        attachmentSize: att ? att.sizeBytes : 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    }
+
+    if (att) {
+      await setDoc(uniDoc(institutionId, 'resources', id, 'files', 'main'), {
+        resourceId: id,
+        fileName: clampStr(att.fileName, 140),
+        mimeType: att.mimeType,
+        sizeBytes: att.sizeBytes,
+        base64Data: att.base64Data,
+        uploaderUid: uid,
+        createdAt: serverTimestamp(),
+      });
+    } else if (opts?.removeAttachment && opts?.existingId) {
+      try {
+        await deleteDoc(uniDoc(institutionId, 'resources', id, 'files', 'main'));
+      } catch {
+        // Ignore if file subdoc does not exist
+      }
     }
   } catch (error) {
     handleFirestoreError(
@@ -2215,6 +2451,11 @@ export async function approveOrRejectResource(
 
 export async function deleteResource(institutionId: string, id: string) {
   try {
+    try {
+      await deleteDoc(uniDoc(institutionId, 'resources', id, 'files', 'main'));
+    } catch {
+      // Ignore if no attachment subdocument exists
+    }
     await deleteDoc(uniDoc(institutionId, 'resources', id));
   } catch (error) {
     handleFirestoreError(

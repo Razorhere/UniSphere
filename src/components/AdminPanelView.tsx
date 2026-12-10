@@ -1,15 +1,23 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ClubItem, Institution, PageRoute, ResourceItem, UserProfile } from '../data/campusData';
 import {
   AdminEntry,
   AdminRequestRecord,
   approveOrRejectResource,
+  attachmentToBlobUrl,
   createClubByAdmin,
   decideAdminRequest,
   decideVerification,
   deleteResource,
+  formatFileSize,
+  getResourceAttachment,
+  isInlinePreviewableMime,
+  readFileAsResourceAttachment,
+  RESOURCE_FILE_ACCEPT,
+  ResourceAttachmentPayload,
   revokeUniversityAdmin,
   saveResource,
+  triggerAttachmentDownload,
   updateClubManagerByAdmin,
   VerificationRecord,
 } from '../lib/campusFirestore';
@@ -55,13 +63,17 @@ export function AdminPanelView({
 
   // Publish resource/test form
   const [contentKind, setContentKind] = useState<'Resource' | 'Test'>('Resource');
+  const [resourceCategory, setResourceCategory] = useState<Exclude<ResourceItem['type'], 'Practice Tests'>>('Notes');
   const [targetYear, setTargetYear] = useState<'1st Year' | '2nd Year' | '3rd Year' | '4th Year'>('3rd Year');
   const [departmentCourse, setDepartmentCourse] = useState(
     instId === 'nitd' ? 'CSE • CS-301' : 'CSE • CS-501'
   );
   const [publishTitle, setPublishTitle] = useState('');
-  const [attachmentLabel, setAttachmentLabel] = useState('PDF / Quiz Bank');
+  const [attachmentLabel, setAttachmentLabel] = useState('PDF / Study Material');
+  const [publishAttachment, setPublishAttachment] = useState<ResourceAttachmentPayload | null>(null);
+  const [publishFileError, setPublishFileError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const adminFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Create club form
   const [clubName, setClubName] = useState('');
@@ -74,7 +86,28 @@ export function AdminPanelView({
   const [editingClubId, setEditingClubId] = useState<string | null>(null);
   const [editManagerUid, setEditManagerUid] = useState(adminUid);
   const [inspectingModId, setInspectingModId] = useState<string | null>(null);
+  const [modAttachmentCache, setModAttachmentCache] = useState<Record<string, ResourceAttachmentPayload>>({});
+  const [modLoadingId, setModLoadingId] = useState<string | null>(null);
+  const [modPreviewId, setModPreviewId] = useState<string | null>(null);
+  const [modPreviewUrl, setModPreviewUrl] = useState<string | null>(null);
   const [processingAdminReqUid, setProcessingAdminReqUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!modPreviewId || !modAttachmentCache[modPreviewId]) {
+      setModPreviewUrl(null);
+      return;
+    }
+    const att = modAttachmentCache[modPreviewId];
+    if (!isInlinePreviewableMime(att.mimeType)) {
+      setModPreviewUrl(null);
+      return;
+    }
+    const url = attachmentToBlobUrl(att);
+    setModPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [modPreviewId, modAttachmentCache]);
 
   const pendingAdminRequests = adminRequests.filter((r) => r.status === 'pending');
   const pendingVerifications = verifications.filter((v) => v.status === 'pending');
@@ -116,7 +149,9 @@ export function AdminPanelView({
     setErrorMsg(null);
     try {
       await revokeUniversityAdmin(instId, entry.uid);
-      showBanner(`Revoked admin role for ${entry.name} at ${activeInstitution.shortName}.`);
+      showBanner(
+        `Revoked admin access and Verified Faculty status for ${entry.name} at ${activeInstitution.shortName}.`
+      );
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not revoke admin access.');
     }
@@ -140,6 +175,8 @@ export function AdminPanelView({
     setErrorMsg(null);
     try {
       await approveOrRejectResource(instId, res.id, decision, res.uploaderUid, res.title);
+      if (modPreviewId === res.id) setModPreviewId(null);
+      if (inspectingModId === res.id) setInspectingModId(null);
       showBanner(
         decision === 'approved'
           ? `Published "${res.title}" to ${activeInstitution.shortName} Resource Library.`
@@ -150,12 +187,79 @@ export function AdminPanelView({
     }
   };
 
+  const handleLoadModAttachment = async (
+    resId: string,
+    action: 'download' | 'preview'
+  ) => {
+    setErrorMsg(null);
+    let att: ResourceAttachmentPayload | null = modAttachmentCache[resId] ?? null;
+    if (!att) {
+      setModLoadingId(resId);
+      try {
+        att = await getResourceAttachment(instId, resId);
+        if (!att) {
+          setErrorMsg('Attached file could not be found.');
+          return;
+        }
+        setModAttachmentCache((prev) => ({ ...prev, [resId]: att! }));
+      } catch (err: unknown) {
+        setErrorMsg(err instanceof Error ? err.message : 'Could not load attached file.');
+        return;
+      } finally {
+        setModLoadingId(null);
+      }
+    }
+    if (action === 'download') {
+      triggerAttachmentDownload(att);
+    } else {
+      setModPreviewId((cur) => (cur === resId ? null : resId));
+    }
+  };
+
+  const handleAdminFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    setPublishFileError(null);
+    if (!file) return;
+    try {
+      const payload = await readFileAsResourceAttachment(file);
+      setPublishAttachment(payload);
+      if (!publishTitle.trim()) {
+        const cleanBase = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+        if (cleanBase.length >= 3) {
+          setPublishTitle(cleanBase.slice(0, 140));
+        }
+      }
+    } catch (err: unknown) {
+      setPublishAttachment(null);
+      setPublishFileError(err instanceof Error ? err.message : 'Could not attach selected file.');
+      if (adminFileInputRef.current) adminFileInputRef.current.value = '';
+    }
+  };
+
   const handlePublishItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!publishTitle.trim()) return;
     setErrorMsg(null);
+    setPublishFileError(null);
     setPublishing(true);
     try {
+      const chosenType: ResourceItem['type'] =
+        contentKind === 'Test' ? 'Practice Tests' : resourceCategory;
+      const badgeMap: Record<ResourceItem['type'], string> = {
+        'Practice Tests': 'Practice Test',
+        PYQs: 'PYQ',
+        Notes: 'Notes',
+        'Lab Manuals': 'Lab Manual',
+        'Project References': 'Project Ref',
+      };
+      const iconMap: Record<ResourceItem['type'], string> = {
+        'Practice Tests': 'quiz',
+        PYQs: 'picture_as_pdf',
+        Notes: 'description',
+        'Lab Manuals': 'menu_book',
+        'Project References': 'folder_open',
+      };
+      const isPdf = publishAttachment?.mimeType === 'application/pdf';
       await saveResource(
         instId,
         adminUid,
@@ -165,18 +269,20 @@ export function AdminPanelView({
           title: publishTitle.trim(),
           meta: `${targetYear} • ${departmentCourse} • Published by ${activeInstitution.shortName} Admin`,
           year: targetYear,
-          type: contentKind === 'Test' ? 'Practice Tests' : 'Notes',
-          badgeType: contentKind === 'Test' ? 'Practice Test' : 'Resource',
+          type: chosenType,
+          badgeType: badgeMap[chosenType],
           statusLabel: 'Admin Published',
           statusVariant: 'navy',
-          icon: contentKind === 'Test' ? 'quiz' : 'menu_book',
+          icon: isPdf ? 'picture_as_pdf' : iconMap[chosenType],
           courseCode: departmentCourse.split('•').pop()?.trim() || 'CS-501',
-          summary: `Published by ${activeInstitution.shortName} Faculty Admin for ${targetYear} students (${attachmentLabel.trim() || 'Campus material'}).`,
+          summary: `Published by ${activeInstitution.shortName} Faculty Admin for ${targetYear} students (${publishAttachment ? publishAttachment.fileName : attachmentLabel.trim() || 'Campus material'}).`,
         },
-        { publishDirect: true }
+        { publishDirect: true, attachment: publishAttachment }
       );
       showBanner(`Published "${publishTitle.trim()}" for ${activeInstitution.shortName} ${targetYear} students.`);
       setPublishTitle('');
+      setPublishAttachment(null);
+      if (adminFileInputRef.current) adminFileInputRef.current.value = '';
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not publish item.');
     } finally {
@@ -295,11 +401,47 @@ export function AdminPanelView({
             </button>
             <button
               type="button"
+              onClick={() => onNavigate('messages')}
+              className="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg text-left cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">chat_bubble</span>
+              <span>Messages</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('calendar')}
+              className="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg text-left cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">calendar_today</span>
+              <span>Calendar</span>
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate('academics')}
               className="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg text-left cursor-pointer"
             >
               <span className="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">school</span>
               <span>Academics</span>
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-gutter-xs">
+            <span className="px-gutter-sm font-label text-label-md text-ice-200">Campus</span>
+            <button
+              type="button"
+              onClick={() => onNavigate('network')}
+              className="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg text-left cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">group</span>
+              <span>Campus Network</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('clubs')}
+              className="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg text-left cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">groups</span>
+              <span>Clubs &amp; Communities</span>
             </button>
             <button
               type="button"
@@ -309,7 +451,36 @@ export function AdminPanelView({
               <span className="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">folder_open</span>
               <span>Resource Library</span>
             </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('opportunities')}
+              className="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg text-left cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">work</span>
+              <span>Opportunities</span>
+            </button>
           </div>
+
+          <div className="flex flex-col gap-gutter-xs">
+            <span className="px-gutter-sm font-label text-label-md text-ice-200">Personal</span>
+            <button
+              type="button"
+              onClick={() => onNavigate('profile')}
+              className="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg text-left cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">person</span>
+              <span>My Profile</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('settings')}
+              className="flex items-center gap-gutter-sm px-gutter-sm py-2 rounded text-on-navy-900 hover:bg-navy-800 font-label text-label-lg text-left cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-lg text-ice-200" aria-hidden="true">settings</span>
+              <span>Settings</span>
+            </button>
+          </div>
+
           <div className="flex flex-col gap-gutter-xs">
             <span className="px-gutter-sm font-label text-label-md text-ice-200">Administration</span>
             <button
@@ -445,22 +616,29 @@ export function AdminPanelView({
           {/* Teacher & Admin Onboarding Approvals + Approved Teachers Roster */}
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
             <article className="lg:col-span-7 bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
-              <div className="flex flex-col gap-1 border-b border-light-outline-variant pb-gutter-sm">
-                <h2 className="font-title text-title-lg text-navy-900">
-                  Teacher &amp; Admin onboarding requests
-                </h2>
-                <p className="font-body text-body-sm text-light-on-surface-variant">
-                  Approve new teachers applying for {activeInstitution.shortName} administrator privileges. Approved teachers gain full admin access to {activeInstitution.shortName} only.
-                </p>
+              <div className="flex items-start justify-between gap-2 border-b border-light-outline-variant pb-gutter-sm">
+                <div className="flex flex-col gap-1">
+                  <h2 className="font-title text-title-lg text-navy-900">
+                    Teacher &amp; Admin onboarding requests
+                  </h2>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    Review pending teachers applying for {activeInstitution.shortName} administrator privileges. Requests are cleared here once approved or declined.
+                  </p>
+                </div>
+                {pendingAdminRequests.length > 0 && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-md shrink-0 tabular-nums">
+                    {pendingAdminRequests.length} pending
+                  </span>
+                )}
               </div>
 
-              {adminRequests.length === 0 ? (
+              {pendingAdminRequests.length === 0 ? (
                 <p className="font-body text-body-sm text-light-on-surface-variant py-3">
-                  No teacher onboarding applications for {activeInstitution.shortName} yet. New faculty members can apply from the Teacher / Admin Portal.
+                  No pending teacher onboarding requests for {activeInstitution.shortName}. Approved or declined applications are cleared automatically.
                 </p>
               ) : (
                 <div className="flex flex-col divide-y divide-light-outline-variant">
-                  {adminRequests.map((req) => (
+                  {pendingAdminRequests.map((req) => (
                     <div
                       key={req.uid}
                       className="py-3.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm"
@@ -476,36 +654,24 @@ export function AdminPanelView({
                           {req.email}
                         </span>
                       </div>
-                      {req.status === 'pending' ? (
-                        <div className="flex items-center gap-gutter-xs shrink-0">
-                          <button
-                            type="button"
-                            disabled={processingAdminReqUid === req.uid}
-                            onClick={() => void handleAdminRequestDecision(req, 'approved')}
-                            className="px-3 py-1.5 rounded bg-success text-on-success font-label text-label-md hover:opacity-90 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                          >
-                            Approve as Admin
-                          </button>
-                          <button
-                            type="button"
-                            disabled={processingAdminReqUid === req.uid}
-                            onClick={() => void handleAdminRequestDecision(req, 'rejected')}
-                            className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                          >
-                            Decline
-                          </button>
-                        </div>
-                      ) : (
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full font-label text-label-md shrink-0 ${
-                            req.status === 'approved'
-                              ? 'bg-success-container text-on-success-container'
-                              : 'bg-danger-container text-on-danger-container'
-                          }`}
+                      <div className="flex items-center gap-gutter-xs shrink-0">
+                        <button
+                          type="button"
+                          disabled={processingAdminReqUid === req.uid}
+                          onClick={() => void handleAdminRequestDecision(req, 'approved')}
+                          className="px-3 py-1.5 rounded bg-success text-on-success font-label text-label-md hover:opacity-90 disabled:opacity-60 cursor-pointer whitespace-nowrap"
                         >
-                          {req.status === 'approved' ? 'Approved' : 'Declined'}
-                        </span>
-                      )}
+                          Approve as Admin
+                        </button>
+                        <button
+                          type="button"
+                          disabled={processingAdminReqUid === req.uid}
+                          onClick={() => void handleAdminRequestDecision(req, 'rejected')}
+                          className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                        >
+                          Decline
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -631,10 +797,62 @@ export function AdminPanelView({
                     >
                       <span className="font-title text-title-sm text-navy-900">{item.title}</span>
                       <span className="font-body text-body-sm text-light-on-surface-variant">{item.meta}</span>
+                      {item.hasAttachment && item.attachmentName && (
+                        <span className="inline-flex items-center gap-1 font-label text-label-sm text-light-primary">
+                          <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                            {item.attachmentMime === 'application/pdf' ? 'picture_as_pdf' : 'attach_file'}
+                          </span>
+                          <span className="truncate">{item.attachmentName}</span>
+                          {item.attachmentSize ? <span>({formatFileSize(item.attachmentSize)})</span> : null}
+                        </span>
+                      )}
                       {inspectingModId === item.id && (
-                        <p className="font-body text-body-sm text-navy-900 bg-light-surface p-2 rounded border border-light-outline-variant mt-1">
-                          {item.summary}
-                        </p>
+                        <div className="bg-light-surface p-2.5 rounded border border-light-outline-variant mt-1 flex flex-col gap-2">
+                          <p className="font-body text-body-sm text-navy-900">{item.summary}</p>
+                          {item.hasAttachment && item.attachmentName && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-light-outline-variant">
+                              <button
+                                type="button"
+                                disabled={modLoadingId === item.id}
+                                onClick={() => void handleLoadModAttachment(item.id, 'download')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-soft-blue text-on-soft-blue font-label text-label-sm hover:opacity-90 cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined text-body-md" aria-hidden="true">download</span>
+                                <span>{modLoadingId === item.id ? 'Loading...' : 'Download file'}</span>
+                              </button>
+                              {isInlinePreviewableMime(item.attachmentMime) && (
+                                <button
+                                  type="button"
+                                  disabled={modLoadingId === item.id}
+                                  onClick={() => void handleLoadModAttachment(item.id, 'preview')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-sm hover:bg-soft-blue cursor-pointer"
+                                >
+                                  <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                                    {modPreviewId === item.id ? 'visibility_off' : 'visibility'}
+                                  </span>
+                                  <span>{modPreviewId === item.id ? 'Hide preview' : 'Preview'}</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          {modPreviewId === item.id && modPreviewUrl && modAttachmentCache[item.id] && (
+                            <div className="pt-1">
+                              {modAttachmentCache[item.id].mimeType === 'application/pdf' ? (
+                                <iframe
+                                  src={modPreviewUrl}
+                                  title={modAttachmentCache[item.id].fileName}
+                                  className="w-full h-64 rounded border border-light-outline-variant bg-white"
+                                />
+                              ) : (
+                                <img
+                                  src={modPreviewUrl}
+                                  alt={modAttachmentCache[item.id].fileName}
+                                  className="max-h-60 w-auto mx-auto rounded border border-light-outline-variant object-contain"
+                                />
+                              )}
+                            </div>
+                          )}
+                        </div>
                       )}
                       <div className="flex items-center gap-gutter-xs pt-1">
                         <button
@@ -653,7 +871,14 @@ export function AdminPanelView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setInspectingModId((cur) => (cur === item.id ? null : item.id))}
+                          onClick={() => {
+                            if (inspectingModId === item.id) {
+                              setInspectingModId(null);
+                              if (modPreviewId === item.id) setModPreviewId(null);
+                            } else {
+                              setInspectingModId(item.id);
+                            }
+                          }}
                           className="px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-md hover:bg-soft-blue cursor-pointer whitespace-nowrap"
                         >
                           {inspectingModId === item.id ? 'Hide' : 'Inspect'}
@@ -740,6 +965,26 @@ export function AdminPanelView({
                   </label>
                 </div>
 
+                {contentKind === 'Resource' && (
+                  <label className="flex flex-col gap-1">
+                    <span className="font-label text-label-md text-navy-900">Resource category</span>
+                    <select
+                      value={resourceCategory}
+                      onChange={(e) =>
+                        setResourceCategory(
+                          e.target.value as Exclude<ResourceItem['type'], 'Practice Tests'>
+                        )
+                      }
+                      className="w-full px-3 py-2 rounded bg-light-surface border border-light-outline-variant text-body-md text-light-on-surface"
+                    >
+                      <option value="Notes">Notes</option>
+                      <option value="PYQs">PYQs</option>
+                      <option value="Lab Manuals">Lab Manuals</option>
+                      <option value="Project References">Project References</option>
+                    </select>
+                  </label>
+                )}
+
                 <label className="flex flex-col gap-1">
                   <span className="font-label text-label-md text-navy-900">Resource or test title</span>
                   <input
@@ -749,14 +994,76 @@ export function AdminPanelView({
                     maxLength={140}
                     value={publishTitle}
                     onChange={(e) => setPublishTitle(e.target.value)}
-                    placeholder="e.g. DBMS Mid-Sem Mock Test (45 mins)"
+                    placeholder="e.g. DBMS Mid-Sem Question Bank (PDF)"
                     className="w-full px-3 py-2 rounded bg-light-surface border border-light-outline-variant text-body-md text-light-on-surface"
                   />
                 </label>
 
+                {/* Real PDF / File Attachment Picker for Admin Publishing */}
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-label text-label-md text-navy-900">
+                    Attach PDF or study file <span className="text-light-on-surface-variant font-body">(optional, max 500 KB)</span>
+                  </span>
+                  <input
+                    ref={adminFileInputRef}
+                    type="file"
+                    accept={RESOURCE_FILE_ACCEPT}
+                    onChange={(e) => void handleAdminFileChange(e)}
+                    className="hidden"
+                    id="admin-resource-file-input"
+                  />
+                  {publishAttachment ? (
+                    <div className="p-2.5 rounded bg-soft-blue border border-light-primary/30 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="material-symbols-outlined text-title-md text-light-primary shrink-0" aria-hidden="true">
+                          {publishAttachment.mimeType === 'application/pdf' ? 'picture_as_pdf' : 'attach_file'}
+                        </span>
+                        <div className="flex flex-col min-w-0">
+                          <span className="font-label text-label-md text-navy-900 truncate">
+                            {publishAttachment.fileName}
+                          </span>
+                          <span className="font-body text-body-sm text-light-on-surface-variant">
+                            {formatFileSize(publishAttachment.sizeBytes)}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPublishAttachment(null);
+                          if (adminFileInputRef.current) adminFileInputRef.current.value = '';
+                        }}
+                        className="px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-sm hover:bg-danger-container cursor-pointer shrink-0"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <label
+                      htmlFor="admin-resource-file-input"
+                      className="p-3 rounded border border-dashed border-light-outline-variant bg-light-surface hover:bg-soft-blue/50 hover:border-light-primary transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="material-symbols-outlined text-title-lg text-light-primary shrink-0" aria-hidden="true">
+                          upload_file
+                        </span>
+                        <span className="font-body text-body-sm text-navy-900 truncate">
+                          Upload PDF, DOC/DOCX, PPT/PPTX, image, TXT, or ZIP
+                        </span>
+                      </div>
+                      <span className="px-2.5 py-1 rounded bg-light-surface-container-low border border-light-outline-variant text-navy-900 font-label text-label-sm shrink-0">
+                        Choose file
+                      </span>
+                    </label>
+                  )}
+                  {publishFileError && (
+                    <p className="font-body text-body-sm text-danger">{publishFileError}</p>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm items-end">
                   <label className="flex flex-col gap-1">
-                    <span className="font-label text-label-md text-navy-900">Notes / Format</span>
+                    <span className="font-label text-label-md text-navy-900">Notes / Format label</span>
                     <input
                       type="text"
                       value={attachmentLabel}
@@ -783,6 +1090,14 @@ export function AdminPanelView({
                       <div className="flex flex-col gap-0.5 min-w-0">
                         <span className="font-title text-title-sm text-navy-900 truncate">{item.title}</span>
                         <span className="font-body text-body-sm text-light-on-surface-variant truncate">{item.meta}</span>
+                        {item.hasAttachment && item.attachmentName && (
+                          <span className="inline-flex items-center gap-1 font-label text-label-sm text-light-primary truncate">
+                            <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                              {item.attachmentMime === 'application/pdf' ? 'picture_as_pdf' : 'attach_file'}
+                            </span>
+                            <span className="truncate">{item.attachmentName}</span>
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button

@@ -156,6 +156,21 @@
         "isGroup", "connectionPairId", "participantUids", "memberSummaries",
         "sharedFiles", "createdBy", "createdAt", "updatedAt"
       ]
+    },
+    "ResourceFile": {
+      "title": "ResourceFile",
+      "description": "MIME-allowlisted base64 file attachment (up to 500 KB) linked to a university Resource Library entry.",
+      "type": "object",
+      "properties": {
+        "resourceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 512000 },
+        "base64Data": { "type": "string", "minLength": 1, "maxLength": 720000 },
+        "uploaderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["resourceId", "fileName", "mimeType", "sizeBytes", "base64Data", "uploaderUid", "createdAt"]
     }
   },
   "firestore": {
@@ -213,7 +228,11 @@
     },
     "/universities/{institutionId}/resources/{resourceId}": {
       "schema": { "type": "object" },
-      "description": "University-isolated notes, PYQs, and lab manuals."
+      "description": "University-isolated notes, PYQs, lab manuals, and attachment metadata."
+    },
+    "/universities/{institutionId}/resources/{resourceId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/ResourceFile" },
+      "description": "Uploaded PDF or study file payload (fileId == 'main', up to 500 KB)."
     },
     "/universities/{institutionId}/clubs/{clubId}": {
       "schema": { "type": "object" },

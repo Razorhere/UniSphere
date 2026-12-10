@@ -27,6 +27,7 @@ import {
   AdminRequestRecord,
   ConnectionRecord,
   PrivateAccountSettings,
+  ResourceAttachmentPayload,
   VerificationRecord,
   acceptConnectionRequest,
   addUserTask,
@@ -102,11 +103,8 @@ import { ResourcesView } from './components/ResourcesView';
 import { OpportunitiesView } from './components/OpportunitiesView';
 import { SignInView } from './components/SignInView';
 import { OnboardingView } from './components/OnboardingView';
-import { OneToOneCallView } from './components/OneToOneCallView';
-import { UnisphereAIView } from './components/UnisphereAIView';
 import { NotificationsView } from './components/NotificationsView';
 import { SettingsView } from './components/SettingsView';
-import { WorkflowStatesView } from './components/WorkflowStatesView';
 import { AdminLoginView } from './components/AdminLoginView';
 import { AdminPanelView } from './components/AdminPanelView';
 import { AddCalendarEventModal, UploadResourceModal } from './components/Modals';
@@ -205,21 +203,11 @@ export default function App() {
   const [selectedClubId, setSelectedClubId] = useState<string>('');
   const [activeClubGroupId, setActiveClubGroupId] = useState<string | null>(null);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
-  const [pendingAiPrompt, setPendingAiPrompt] = useState<string | null>(null);
 
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [editingResource, setEditingResource] = useState<ResourceItem | null>(null);
   const [addEventModalOpen, setAddEventModalOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
-
-  const [callState, setCallState] = useState<{
-    targetName: string;
-    targetAvatar?: string;
-    initialVideo: boolean;
-  }>({
-    targetName: 'Campus Peer',
-    initialVideo: false,
-  });
 
   const isAdmin = isSuperAdmin || Boolean(universityAdminRecord);
   const institutionId = activeInstitution.id;
@@ -589,11 +577,10 @@ export default function App() {
 
   const handleNavigate = (
     nextRoute: PageRoute,
-    opts?: { memberId?: string; clubId?: string; aiPrompt?: string }
+    opts?: { memberId?: string; clubId?: string }
   ) => {
     if (opts?.memberId) setSelectedMemberId(opts.memberId);
     if (opts?.clubId) setSelectedClubId(opts.clubId);
-    if (opts?.aiPrompt) setPendingAiPrompt(opts.aiPrompt);
     if (nextRoute === 'admin' && !isAdmin) {
       setRoute('admin-login');
     } else {
@@ -906,11 +893,6 @@ export default function App() {
     }
   };
 
-  const handleStartCall = (targetName: string, targetAvatar?: string, initialVideo = false) => {
-    setCallState({ targetName, targetAvatar, initialVideo });
-    setRoute('call');
-  };
-
   const handleToggleOpportunitySave = async (oppId: string) => {
     if (!firebaseUser || !privateAccount) return;
     const current = privateAccount.savedOpportunityIds;
@@ -923,7 +905,12 @@ export default function App() {
 
   const handleSaveResource = async (
     res: Omit<ResourceItem, 'id' | 'uploaderUid' | 'uploaderName' | 'status'>,
-    opts?: { existingId?: string; publishDirect?: boolean }
+    opts?: {
+      existingId?: string;
+      publishDirect?: boolean;
+      attachment?: ResourceAttachmentPayload | null;
+      removeAttachment?: boolean;
+    }
   ) => {
     if (!firebaseUser || !currentUser) return;
     await saveResource(institutionId, firebaseUser.uid, currentUser.name, isAdmin, res, opts);
@@ -1063,19 +1050,6 @@ export default function App() {
         onOpenAdminPortal={() => setRoute('admin-login')}
         onCancelToDashboard={canAccessUniversityData ? () => handleNavigate('dashboard') : undefined}
         onBackToSignIn={() => void handleSignOut()}
-      />
-    );
-  }
-
-  if (route === 'call') {
-    return (
-      <OneToOneCallView
-        targetName={callState.targetName}
-        targetAvatar={callState.targetAvatar}
-        localUserName={currentUser.name}
-        localUserAvatar={currentUser.avatarUrl}
-        initialVideo={callState.initialVideo}
-        onEndCall={() => handleNavigate('messages')}
       />
     );
   }
@@ -1261,7 +1235,6 @@ export default function App() {
             onSendConnectionRequest={(id) => void handleSendConnectionRequest(id)}
             onAcceptConnectionRequest={(id) => void handleAcceptConnectionRequest(id)}
             onRemoveConnection={(id) => void handleRemoveConnection(id)}
-            onStartCall={handleStartCall}
             onNavigate={handleNavigate}
           />
         )}
@@ -1296,6 +1269,7 @@ export default function App() {
 
         {route === 'resources' && (
           <ResourcesView
+            institutionId={institutionId}
             resources={resources}
             currentUid={firebaseUser.uid}
             isAdmin={isAdmin}
@@ -1321,14 +1295,6 @@ export default function App() {
               saveOpportunity(institutionId, firebaseUser.uid, currentUser.name, input, existingId)
             }
             onDeleteOpportunity={(id) => deleteOpportunity(institutionId, id)}
-          />
-        )}
-
-        {route === 'ai' && (
-          <UnisphereAIView
-            initialPrompt={pendingAiPrompt}
-            onConsumeInitialPrompt={() => setPendingAiPrompt(null)}
-            onNavigate={handleNavigate}
           />
         )}
 
@@ -1360,16 +1326,6 @@ export default function App() {
             onNavigate={handleNavigate}
           />
         )}
-
-        {route === 'states' && (
-          <WorkflowStatesView
-            onNavigate={handleNavigate}
-            onOpenUploadModal={() => {
-              setEditingResource(null);
-              setUploadModalOpen(true);
-            }}
-          />
-        )}
       </AppShell>
 
       <UploadResourceModal
@@ -1381,7 +1337,7 @@ export default function App() {
           setUploadModalOpen(false);
           setEditingResource(null);
         }}
-        onSaveResource={(res, opts) => void handleSaveResource(res, opts)}
+        onSaveResource={handleSaveResource}
       />
 
       <AddCalendarEventModal

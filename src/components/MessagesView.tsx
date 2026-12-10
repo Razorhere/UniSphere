@@ -20,7 +20,6 @@ interface MessagesViewProps {
   onSendConnectionRequest: (memberId: string) => void;
   onAcceptConnectionRequest: (memberId: string) => void;
   onRemoveConnection: (memberId: string) => void;
-  onStartCall: (callTargetName: string, callTargetAvatar?: string, startWithVideo?: boolean) => void;
   onNavigate: (route: PageRoute, opts?: { memberId?: string }) => void;
 }
 
@@ -36,7 +35,6 @@ export function MessagesView({
   onSendConnectionRequest,
   onAcceptConnectionRequest,
   onRemoveConnection,
-  onStartCall,
   onNavigate,
 }: MessagesViewProps) {
   const [filterText, setFilterText] = useState('');
@@ -73,11 +71,6 @@ export function MessagesView({
     if (!text || !activeConv || !canSendInActiveConv) return;
     onSendMessage(activeConv.id, text);
     setDraft('');
-  };
-
-  const handleCallClick = (video: boolean) => {
-    if (!activeConv || !canSendInActiveConv) return;
-    onStartCall(activeConv.name, activeConv.avatarUrl, video);
   };
 
   return (
@@ -199,30 +192,6 @@ export function MessagesView({
                     {activeConv.subtitle}
                   </span>
                 </div>
-              </div>
-              <div className="flex items-center gap-gutter-xs shrink-0">
-                <button
-                  type="button"
-                  disabled={!canSendInActiveConv}
-                  onClick={() => handleCallClick(false)}
-                  aria-label="Start audio call"
-                  className="inline-flex items-center justify-center w-9 h-9 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                    call
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!canSendInActiveConv}
-                  onClick={() => handleCallClick(true)}
-                  aria-label="Start video call"
-                  className="inline-flex items-center justify-center w-9 h-9 rounded text-light-on-surface-variant hover:bg-soft-blue hover:text-navy-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                    videocam
-                  </span>
-                </button>
               </div>
             </header>
 

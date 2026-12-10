@@ -3,7 +3,6 @@ export type PageRoute =
   | 'onboarding'
   | 'dashboard'
   | 'messages'
-  | 'call'
   | 'calendar'
   | 'academics'
   | 'task'
@@ -13,11 +12,9 @@ export type PageRoute =
   | 'club-detail'
   | 'resources'
   | 'opportunities'
-  | 'ai'
   | 'notifications'
   | 'profile'
   | 'settings'
-  | 'states'
   | 'admin-login'
   | 'admin';
 
@@ -223,6 +220,10 @@ export interface ResourceItem {
   summary: string;
   uploaderUid?: string;
   uploaderName?: string;
+  hasAttachment?: boolean;
+  attachmentName?: string;
+  attachmentMime?: string;
+  attachmentSize?: number;
 }
 
 export interface OpportunityItem {

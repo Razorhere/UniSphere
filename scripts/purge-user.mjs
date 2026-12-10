@@ -132,8 +132,9 @@ async function purgeUser(uid) {
       uni.collection('verifications').where('studentUid', '==', uid)
     );
     count += await deleteQueryDocs(
-      `universities/${instId}/resources`,
-      uni.collection('resources').where('uploaderUid', '==', uid)
+      `universities/${instId}/resources (+files)`,
+      uni.collection('resources').where('uploaderUid', '==', uid),
+      true
     );
     count += await deleteQueryDocs(
       `universities/${instId}/calendarEvents`,
