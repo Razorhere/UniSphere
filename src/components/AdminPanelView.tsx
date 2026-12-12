@@ -11,6 +11,7 @@ import {
   deleteResource,
   formatFileSize,
   getResourceAttachment,
+  getVerificationIdCard,
   isInlinePreviewableMime,
   readFileAsResourceAttachment,
   RESOURCE_FILE_ACCEPT,
@@ -90,6 +91,10 @@ export function AdminPanelView({
   const [modLoadingId, setModLoadingId] = useState<string | null>(null);
   const [modPreviewId, setModPreviewId] = useState<string | null>(null);
   const [modPreviewUrl, setModPreviewUrl] = useState<string | null>(null);
+  const [verIdCardCache, setVerIdCardCache] = useState<Record<string, ResourceAttachmentPayload>>({});
+  const [verLoadingId, setVerLoadingId] = useState<string | null>(null);
+  const [verPreviewId, setVerPreviewId] = useState<string | null>(null);
+  const [verPreviewUrl, setVerPreviewUrl] = useState<string | null>(null);
   const [processingAdminReqUid, setProcessingAdminReqUid] = useState<string | null>(null);
 
   useEffect(() => {
@@ -108,6 +113,23 @@ export function AdminPanelView({
       URL.revokeObjectURL(url);
     };
   }, [modPreviewId, modAttachmentCache]);
+
+  useEffect(() => {
+    if (!verPreviewId || !verIdCardCache[verPreviewId]) {
+      setVerPreviewUrl(null);
+      return;
+    }
+    const att = verIdCardCache[verPreviewId];
+    if (!isInlinePreviewableMime(att.mimeType)) {
+      setVerPreviewUrl(null);
+      return;
+    }
+    const url = attachmentToBlobUrl(att);
+    setVerPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [verPreviewId, verIdCardCache]);
 
   const pendingAdminRequests = adminRequests.filter((r) => r.status === 'pending');
   const pendingVerifications = verifications.filter((v) => v.status === 'pending');
@@ -157,10 +179,51 @@ export function AdminPanelView({
     }
   };
 
+  const ensureVerificationIdCardLoaded = async (
+    verificationId: string
+  ): Promise<ResourceAttachmentPayload | null> => {
+    if (verIdCardCache[verificationId]) return verIdCardCache[verificationId];
+    setVerLoadingId(verificationId);
+    setErrorMsg(null);
+    try {
+      const payload = await getVerificationIdCard(instId, verificationId);
+      if (!payload) {
+        setErrorMsg('No ID card file was found for this verification request.');
+        return null;
+      }
+      setVerIdCardCache((prev) => ({ ...prev, [verificationId]: payload }));
+      return payload;
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not load student ID card.');
+      return null;
+    } finally {
+      setVerLoadingId(null);
+    }
+  };
+
+  const handleToggleVerificationPreview = async (ver: VerificationRecord) => {
+    if (verPreviewId === ver.id) {
+      setVerPreviewId(null);
+      return;
+    }
+    const payload = await ensureVerificationIdCardLoaded(ver.id);
+    if (payload) {
+      setVerPreviewId(ver.id);
+    }
+  };
+
+  const handleDownloadVerificationIdCard = async (ver: VerificationRecord) => {
+    const payload = await ensureVerificationIdCardLoaded(ver.id);
+    if (payload) {
+      triggerAttachmentDownload(payload);
+    }
+  };
+
   const handleVerificationDecision = async (ver: VerificationRecord, decision: 'approved' | 'rejected') => {
     setErrorMsg(null);
     try {
       await decideVerification(instId, ver, decision);
+      if (verPreviewId === ver.id) setVerPreviewId(null);
       showBanner(
         decision === 'approved'
           ? `Approved verification for ${ver.studentName}.`
@@ -737,43 +800,116 @@ export function AdminPanelView({
                   {verifications.map((ver) => (
                     <div
                       key={ver.id}
-                      className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm"
+                      className="py-3 first:pt-0 last:pb-0 flex flex-col gap-gutter-sm"
                     >
-                      <div className="flex flex-col">
-                        <span className="font-title text-title-sm text-navy-900">
-                          {ver.studentName} • {ver.program}
-                        </span>
-                        <span className="font-body text-body-sm text-light-on-surface-variant">
-                          {ver.submittedLabel}
-                        </span>
-                      </div>
-                      {ver.status === 'pending' ? (
-                        <div className="flex items-center gap-gutter-xs shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => void handleVerificationDecision(ver, 'approved')}
-                            className="px-3 py-1.5 rounded bg-success text-on-success font-label text-label-md hover:opacity-90 cursor-pointer whitespace-nowrap"
-                          >
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleVerificationDecision(ver, 'rejected')}
-                            className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container cursor-pointer whitespace-nowrap"
-                          >
-                            Reject
-                          </button>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm">
+                        <div className="flex flex-col">
+                          <span className="font-title text-title-sm text-navy-900">
+                            {ver.studentName} • {ver.program}
+                          </span>
+                          <span className="font-body text-body-sm text-light-on-surface-variant">
+                            {ver.submittedLabel}
+                          </span>
                         </div>
-                      ) : (
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full font-label text-label-md shrink-0 ${
-                            ver.status === 'approved'
-                              ? 'bg-success-container text-on-success-container'
-                              : 'bg-danger-container text-on-danger-container'
-                          }`}
-                        >
-                          {ver.status === 'approved' ? 'Approved' : 'Rejected'}
-                        </span>
+                        {ver.status === 'pending' ? (
+                          <div className="flex items-center gap-gutter-xs shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleVerificationDecision(ver, 'approved')}
+                              className="px-3 py-1.5 rounded bg-success text-on-success font-label text-label-md hover:opacity-90 cursor-pointer whitespace-nowrap"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleVerificationDecision(ver, 'rejected')}
+                              className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container cursor-pointer whitespace-nowrap"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : (
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full font-label text-label-md shrink-0 ${
+                              ver.status === 'approved'
+                                ? 'bg-success-container text-on-success-container'
+                                : 'bg-danger-container text-on-danger-container'
+                            }`}
+                          >
+                            {ver.status === 'approved' ? 'Approved' : 'Rejected'}
+                          </span>
+                        )}
+                      </div>
+
+                      {ver.hasIdCard && (
+                        <div className="p-2.5 rounded bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="material-symbols-outlined text-title-sm text-light-primary shrink-0" aria-hidden="true">
+                                badge
+                              </span>
+                              <span className="font-label text-label-md text-navy-900 truncate">
+                                {ver.idCardName || 'Student ID card'}
+                              </span>
+                              {ver.idCardSize ? (
+                                <span className="font-body text-body-sm text-light-on-surface-variant shrink-0">
+                                  ({formatFileSize(ver.idCardSize)})
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <div className="flex items-center gap-gutter-xs shrink-0">
+                              {isInlinePreviewableMime(ver.idCardMime) && (
+                                <button
+                                  type="button"
+                                  disabled={verLoadingId === ver.id}
+                                  onClick={() => void handleToggleVerificationPreview(ver)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-sm hover:bg-soft-blue cursor-pointer disabled:opacity-60"
+                                >
+                                  <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                                    {verPreviewId === ver.id ? 'visibility_off' : 'visibility'}
+                                  </span>
+                                  <span>
+                                    {verLoadingId === ver.id
+                                      ? 'Loading...'
+                                      : verPreviewId === ver.id
+                                        ? 'Hide ID'
+                                        : 'Preview ID'}
+                                  </span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={verLoadingId === ver.id}
+                                onClick={() => void handleDownloadVerificationIdCard(ver)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-sm hover:bg-soft-blue cursor-pointer disabled:opacity-60"
+                              >
+                                <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                                  download
+                                </span>
+                                <span>Download</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {verPreviewId === ver.id && verPreviewUrl && verIdCardCache[ver.id] && (
+                            <div className="pt-1 border-t border-light-outline-variant">
+                              {verIdCardCache[ver.id].mimeType === 'application/pdf' ? (
+                                <iframe
+                                  src={verPreviewUrl}
+                                  title={verIdCardCache[ver.id].fileName}
+                                  className="w-full h-64 rounded border border-light-outline-variant bg-white"
+                                />
+                              ) : (
+                                <img
+                                  src={verPreviewUrl}
+                                  alt={verIdCardCache[ver.id].fileName}
+                                  className="max-h-64 w-auto mx-auto rounded border border-light-outline-variant object-contain bg-white"
+                                />
+                              )}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
                   ))}

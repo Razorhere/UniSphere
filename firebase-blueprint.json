@@ -171,6 +171,21 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["resourceId", "fileName", "mimeType", "sizeBytes", "base64Data", "uploaderUid", "createdAt"]
+    },
+    "VerificationFile": {
+      "title": "VerificationFile",
+      "description": "Private student ID card file attachment (PDF, JPG, PNG, WEBP up to 500 KB) readable only by the student owner and same-university admins.",
+      "type": "object",
+      "properties": {
+        "verificationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "mimeType": { "type": "string", "enum": ["application/pdf", "image/jpeg", "image/png", "image/webp"] },
+        "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 512000 },
+        "base64Data": { "type": "string", "minLength": 1, "maxLength": 720000 },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["verificationId", "fileName", "mimeType", "sizeBytes", "base64Data", "studentUid", "createdAt"]
     }
   },
   "firestore": {
@@ -205,6 +220,10 @@
     "/universities/{institutionId}/verifications/{verificationId}": {
       "schema": { "type": "object" },
       "description": "University-isolated student verification queue."
+    },
+    "/universities/{institutionId}/verifications/{verificationId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/VerificationFile" },
+      "description": "Private uploaded student ID card PDF/image (fileId == 'idcard', owner and university admins only)."
     },
     "/universities/{institutionId}/subjects/{subjectId}": {
       "schema": { "type": "object" },

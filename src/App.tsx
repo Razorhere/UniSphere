@@ -633,7 +633,10 @@ export default function App() {
   const handleCompleteOnboarding = async (
     chosenInstitutionId: string,
     profileUpdates: Partial<UserProfile>,
-    submitIdVerification: boolean
+    verificationSubmission?: {
+      rollNumber?: string;
+      idCardAttachment?: ResourceAttachmentPayload | null;
+    } | null
   ) => {
     if (!firebaseUser) return;
     const matchedInst = INSTITUTIONS.find((i) => i.id === chosenInstitutionId) ?? INSTITUTIONS[0];
@@ -684,8 +687,8 @@ export default function App() {
     setCurrentUser(mergedProfile);
 
     // 3. Optionally submit ID verification request inside this university
-    if (submitIdVerification) {
-      await submitVerificationRequest(matchedInst.id, mergedProfile);
+    if (verificationSubmission) {
+      await submitVerificationRequest(matchedInst.id, mergedProfile, verificationSubmission);
     }
 
     setRoute('dashboard');
@@ -733,9 +736,12 @@ export default function App() {
     });
   };
 
-  const handleRequestVerification = async () => {
+  const handleRequestVerification = async (payload?: {
+    rollNumber?: string;
+    idCardAttachment?: ResourceAttachmentPayload | null;
+  }) => {
     if (!currentUser) return;
-    await submitVerificationRequest(institutionId, currentUser);
+    await submitVerificationRequest(institutionId, currentUser, payload);
   };
 
   // Directional Connection Handlers
@@ -1217,7 +1223,7 @@ export default function App() {
             resources={resources}
             hasPendingVerification={hasPendingVerification}
             onUpdateProfile={(updates) => void handleUpdateProfile(updates)}
-            onRequestVerification={() => void handleRequestVerification()}
+            onRequestVerification={handleRequestVerification}
             onNavigate={handleNavigate}
           />
         )}

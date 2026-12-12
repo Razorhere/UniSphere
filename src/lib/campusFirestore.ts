@@ -61,6 +61,11 @@ export interface VerificationRecord {
   program: string;
   submittedLabel: string;
   status: 'pending' | 'approved' | 'rejected';
+  rollNumber?: string;
+  hasIdCard?: boolean;
+  idCardName?: string;
+  idCardMime?: string;
+  idCardSize?: number;
 }
 
 export interface ConnectionRecord {
@@ -112,6 +117,23 @@ export const ALLOWED_RESOURCE_MIMES = [
 
 export const RESOURCE_FILE_ACCEPT =
   '.pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.doc,.docx,.ppt,.pptx,.zip';
+
+export const ALLOWED_ID_CARD_MIMES = [
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+] as const;
+
+export const ID_CARD_FILE_ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp';
+
+const ID_CARD_EXT_TO_MIME: Record<string, (typeof ALLOWED_ID_CARD_MIMES)[number]> = {
+  pdf: 'application/pdf',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
 
 const EXT_TO_MIME: Record<string, (typeof ALLOWED_RESOURCE_MIMES)[number]> = {
   pdf: 'application/pdf',
@@ -194,6 +216,53 @@ export async function readFileAsResourceAttachment(
 
   return {
     fileName: clampStr(file.name, 140, 'attachment'),
+    mimeType: detectedMime,
+    sizeBytes: file.size,
+    base64Data,
+  };
+}
+
+export async function readFileAsIdCardAttachment(
+  file: File
+): Promise<ResourceAttachmentPayload> {
+  if (!file || file.size <= 0) {
+    throw new Error('Selected ID card file is empty.');
+  }
+  if (file.size > MAX_RESOURCE_FILE_BYTES) {
+    throw new Error('ID card file exceeds the 500 KB limit. Please compress or resize it and try again.');
+  }
+
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const detectedMime =
+    file.type && (ALLOWED_ID_CARD_MIMES as readonly string[]).includes(file.type)
+      ? file.type
+      : ID_CARD_EXT_TO_MIME[ext];
+
+  if (!detectedMime || !(ALLOWED_ID_CARD_MIMES as readonly string[]).includes(detectedMime)) {
+    throw new Error('Unsupported ID card format. Please upload a PDF, JPG, PNG, or WEBP file.');
+  }
+
+  const base64Data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      if (commaIdx === -1) {
+        reject(new Error('Could not read selected ID card file.'));
+        return;
+      }
+      resolve(result.slice(commaIdx + 1));
+    };
+    reader.onerror = () => reject(new Error('Failed to read selected ID card file.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (!base64Data || base64Data.length > 720000) {
+    throw new Error('Encoded ID card file is too large. Please upload a file under 500 KB.');
+  }
+
+  return {
+    fileName: clampStr(file.name, 140, 'student-id'),
     mimeType: detectedMime,
     sizeBytes: file.size,
     base64Data,
@@ -1885,6 +1954,11 @@ export function subscribeVerifications(
             program: String(d.program || ''),
             submittedLabel: String(d.submittedLabel || ''),
             status: (d.status as VerificationRecord['status']) || 'pending',
+            rollNumber: typeof d.rollNumber === 'string' ? d.rollNumber : '',
+            hasIdCard: Boolean(d.hasIdCard),
+            idCardName: typeof d.idCardName === 'string' ? d.idCardName : '',
+            idCardMime: typeof d.idCardMime === 'string' ? d.idCardMime : '',
+            idCardSize: typeof d.idCardSize === 'number' ? d.idCardSize : 0,
             _ts: toMillis(d.createdAt),
           };
         })
@@ -2979,24 +3053,80 @@ export async function markAllNotificationsRead(uid: string, unreadIds: string[])
 // Student Verifications
 export async function submitVerificationRequest(
   institutionId: string,
-  userProfile: UserProfile
+  userProfile: UserProfile,
+  options?: {
+    rollNumber?: string;
+    idCardAttachment?: ResourceAttachmentPayload | null;
+  }
 ) {
   const id = makeSafeId('ver');
+  const rollNumber = clampStr(options?.rollNumber, 60);
+  const att = options?.idCardAttachment ?? null;
+  const labelParts: string[] = [];
+  if (rollNumber) labelParts.push(`ID: ${rollNumber}`);
+  if (att) labelParts.push('ID card attached');
+  labelParts.push('Just now');
+
   try {
-    await setDoc(uniDoc(institutionId, 'verifications', id), {
+    const batch = writeBatch(db);
+    batch.set(uniDoc(institutionId, 'verifications', id), {
       studentUid: userProfile.id,
       studentName: clampStr(userProfile.name, 80),
       program: clampStr(`${userProfile.program} ${userProfile.departmentCode} (${userProfile.semester})`, 80),
-      submittedLabel: 'Verification requested • Just now',
+      submittedLabel: clampStr(labelParts.join(' • '), 120, 'Verification requested • Just now'),
       status: 'pending',
+      rollNumber,
+      hasIdCard: Boolean(att),
+      idCardName: att ? clampStr(att.fileName, 140) : '',
+      idCardMime: att ? att.mimeType : '',
+      idCardSize: att ? att.sizeBytes : 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    if (att) {
+      batch.set(uniDoc(institutionId, 'verifications', id, 'files', 'idcard'), {
+        verificationId: id,
+        fileName: clampStr(att.fileName, 140, 'student-id'),
+        mimeType: att.mimeType,
+        sizeBytes: att.sizeBytes,
+        base64Data: att.base64Data,
+        studentUid: userProfile.id,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(
       error,
       OperationType.CREATE,
       `universities/${institutionId}/verifications/${id}`
+    );
+  }
+}
+
+export async function getVerificationIdCard(
+  institutionId: string,
+  verificationId: string
+): Promise<ResourceAttachmentPayload | null> {
+  try {
+    const snap = await getDoc(
+      uniDoc(institutionId, 'verifications', verificationId, 'files', 'idcard')
+    );
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      fileName: String(d.fileName || 'student-id'),
+      mimeType: String(d.mimeType || 'application/pdf'),
+      sizeBytes: Number(d.sizeBytes || 0),
+      base64Data: String(d.base64Data || ''),
+    };
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.GET,
+      `universities/${institutionId}/verifications/${verificationId}/files/idcard`
     );
   }
 }

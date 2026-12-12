@@ -243,16 +243,37 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isAllowedIdCardMime(mime) {
+      return mime in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+    }
+
     function isValidVerification(data) {
       return data.keys().hasAll(['studentUid', 'studentName', 'program', 'submittedLabel', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['studentUid', 'studentName', 'program', 'submittedLabel', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['studentUid', 'studentName', 'program', 'submittedLabel', 'status', 'rollNumber', 'hasIdCard', 'idCardName', 'idCardMime', 'idCardSize', 'createdAt', 'updatedAt']) &&
         isValidId(data.studentUid) &&
         isValidString(data.studentName, 1, 80) &&
         isValidString(data.program, 1, 80) &&
         isValidString(data.submittedLabel, 1, 120) &&
         data.status in ['pending', 'approved', 'rejected'] &&
+        (!('rollNumber' in data) || isValidString(data.rollNumber, 0, 60)) &&
+        (!('hasIdCard' in data) || data.hasIdCard is bool) &&
+        (!('idCardName' in data) || isValidString(data.idCardName, 0, 140)) &&
+        (!('idCardMime' in data) || (data.idCardMime == '' || isAllowedIdCardMime(data.idCardMime))) &&
+        (!('idCardSize' in data) || (data.idCardSize is int && data.idCardSize >= 0 && data.idCardSize <= 512000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidVerificationFile(data) {
+      return data.keys().hasAll(['verificationId', 'fileName', 'mimeType', 'sizeBytes', 'base64Data', 'studentUid', 'createdAt']) &&
+        data.keys().hasOnly(['verificationId', 'fileName', 'mimeType', 'sizeBytes', 'base64Data', 'studentUid', 'createdAt']) &&
+        isValidId(data.verificationId) &&
+        isValidString(data.fileName, 1, 140) &&
+        isAllowedIdCardMime(data.mimeType) &&
+        data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 512000 &&
+        data.base64Data is string && data.base64Data.size() >= 1 && data.base64Data.size() <= 720000 &&
+        isValidId(data.studentUid) &&
+        data.createdAt is timestamp;
     }
 
     function isValidSubject(data) {
@@ -751,6 +772,30 @@ service cloud.firestore {
           );
         allow delete: if isValidInstitutionId(institutionId) && isValidId(verificationId) &&
           isUniversityAdmin(institutionId);
+
+        match /files/{fileId} {
+          allow get: if isValidInstitutionId(institutionId) && isValidId(verificationId) &&
+            fileId == 'idcard' &&
+            belongsToUniversity(institutionId) && (
+              isUniversityAdmin(institutionId) ||
+              (exists(/databases/$(database)/documents/universities/$(institutionId)/verifications/$(verificationId)) &&
+                get(/databases/$(database)/documents/universities/$(institutionId)/verifications/$(verificationId)).data.studentUid == request.auth.uid)
+            );
+          allow list: if false;
+          allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(verificationId) &&
+            fileId == 'idcard' &&
+            belongsToUniversity(institutionId) &&
+            isValidVerificationFile(incoming()) &&
+            incoming().verificationId == verificationId &&
+            incoming().studentUid == request.auth.uid &&
+            incoming().createdAt == request.time && (
+              isUniversityAdmin(institutionId) ||
+              getAfter(/databases/$(database)/documents/universities/$(institutionId)/verifications/$(verificationId)).data.studentUid == request.auth.uid
+            );
+          allow update: if false;
+          allow delete: if isValidInstitutionId(institutionId) && isValidId(verificationId) &&
+            fileId == 'idcard' && isUniversityAdmin(institutionId);
+        }
       }
 
       // Academics: Subjects

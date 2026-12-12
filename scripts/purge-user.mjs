@@ -128,8 +128,9 @@ async function purgeUser(uid) {
       true
     );
     count += await deleteQueryDocs(
-      `universities/${instId}/verifications`,
-      uni.collection('verifications').where('studentUid', '==', uid)
+      `universities/${instId}/verifications (+idcards)`,
+      uni.collection('verifications').where('studentUid', '==', uid),
+      true
     );
     count += await deleteQueryDocs(
       `universities/${instId}/resources (+files)`,
