@@ -51,6 +51,19 @@ service cloud.firestore {
       );
     }
 
+    function isJudgeAdmin(instId) {
+      return isValidInstitutionId(instId) && isVerifiedUser() &&
+        exists(/databases/$(database)/documents/universities/$(instId)/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/universities/$(instId)/admins/$(request.auth.uid)).data.grantedBy == 'judge-invite';
+    }
+
+    function isRegularUniversityAdmin(instId) {
+      return isValidInstitutionId(instId) && (
+        isSuperAdmin() ||
+        (isUniversityAdmin(instId) && !isJudgeAdmin(instId))
+      );
+    }
+
     function belongsToUniversity(instId) {
       return isValidInstitutionId(instId) && (
         isSuperAdmin() ||
@@ -241,6 +254,31 @@ service cloud.firestore {
         isValidString(data.seededBy, 1, 128) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    // ---- Judge / Reviewer Invite Code Validators ----
+    function isValidJudgeInvite(data) {
+      return data.keys().hasAll(['enabled', 'codeHash', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['enabled', 'codeHash', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.enabled is bool &&
+        data.codeHash is string &&
+        (data.enabled == false
+          ? data.codeHash == ''
+          : (data.codeHash.size() == 64 && data.codeHash.matches('^[a-f0-9]{64}$'))) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidJudgeRedemption(data) {
+      return data.keys().hasAll(['uid', 'institutionId', 'proofHash', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'institutionId', 'proofHash', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isValidInstitutionId(data.institutionId) &&
+        data.proofHash is string &&
+        data.proofHash.size() == 64 &&
+        data.proofHash.matches('^[a-f0-9]{64}$') &&
+        data.createdAt is timestamp;
     }
 
     function isAllowedIdCardMime(mime) {
@@ -648,13 +686,32 @@ service cloud.firestore {
           (isOwner(userId) || isUniversityAdmin(institutionId));
         allow list: if isValidInstitutionId(institutionId) && isUniversityAdmin(institutionId);
         allow create: if isValidInstitutionId(institutionId) && isValidId(userId) &&
-          isUniversityAdmin(institutionId) && isValidAdminRecord(incoming()) &&
+          isValidAdminRecord(incoming()) &&
           incoming().uid == userId &&
           incoming().institutionId == institutionId &&
-          incoming().createdAt == request.time;
+          incoming().createdAt == request.time && (
+            isRegularUniversityAdmin(institutionId) ||
+            (isVerifiedUser() &&
+              isOwner(userId) &&
+              canApplyToUniversity(institutionId) &&
+              incoming().email == request.auth.token.email &&
+              incoming().department == 'Administration & Dean Office' &&
+              incoming().designation == 'Project Reviewer / Judge' &&
+              incoming().employeeId == 'JUDGE-REVIEWER' &&
+              incoming().grantedBy == 'judge-invite' &&
+              !exists(/databases/$(database)/documents/universities/$(institutionId)/judgeRedemptions/$(userId)) &&
+              exists(/databases/$(database)/documents/universities/$(institutionId)/system/judgeInvite) &&
+              get(/databases/$(database)/documents/universities/$(institutionId)/system/judgeInvite).data.enabled == true &&
+              existsAfter(/databases/$(database)/documents/universities/$(institutionId)/judgeRedemptions/$(userId)) &&
+              getAfter(/databases/$(database)/documents/universities/$(institutionId)/judgeRedemptions/$(userId)).data.createdAt == request.time &&
+              getAfter(/databases/$(database)/documents/universities/$(institutionId)/judgeRedemptions/$(userId)).data.proofHash ==
+                get(/databases/$(database)/documents/universities/$(institutionId)/system/judgeInvite).data.codeHash)
+          );
         allow update: if false;
-        allow delete: if isValidInstitutionId(institutionId) && isValidId(userId) &&
-          isUniversityAdmin(institutionId);
+        allow delete: if isValidInstitutionId(institutionId) && isValidId(userId) && (
+          isRegularUniversityAdmin(institutionId) ||
+          (isJudgeAdmin(institutionId) && isOwner(userId))
+        );
       }
 
       // Teacher / Admin Onboarding Applications (Approved by same-university admins or Super-Admin)
@@ -691,21 +748,52 @@ service cloud.firestore {
           (isOwner(userId) || isUniversityAdmin(institutionId));
       }
 
-      // Per-University One-Time Seed Sentinel
+      // Per-University One-Time Seed Sentinel & Super-Admin Judge Invite Config
       match /system/{docId} {
-        allow get: if isValidInstitutionId(institutionId) && docId == 'bootstrap' &&
-          (isUniversityAdmin(institutionId) || belongsToUniversity(institutionId));
+        allow get: if isValidInstitutionId(institutionId) && (
+          (docId == 'bootstrap' && (isUniversityAdmin(institutionId) || belongsToUniversity(institutionId))) ||
+          (docId == 'judgeInvite' && isSuperAdmin())
+        );
         allow list: if false;
-        allow create: if isValidInstitutionId(institutionId) && docId == 'bootstrap' &&
-          isUniversityAdmin(institutionId) && isValidSystemBootstrap(incoming()) &&
+        allow create: if isValidInstitutionId(institutionId) && (
+          (docId == 'bootstrap' &&
+            isUniversityAdmin(institutionId) && isValidSystemBootstrap(incoming()) &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time) ||
+          (docId == 'judgeInvite' &&
+            isSuperAdmin() && isValidJudgeInvite(incoming()) &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time)
+        );
+        allow update: if isValidInstitutionId(institutionId) && (
+          (docId == 'bootstrap' &&
+            isUniversityAdmin(institutionId) && isValidSystemBootstrap(incoming()) &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'seededBy', 'updatedAt'])) ||
+          (docId == 'judgeInvite' &&
+            isSuperAdmin() && isValidJudgeInvite(incoming()) &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'codeHash', 'updatedBy', 'updatedAt']))
+        );
+        allow delete: if isValidInstitutionId(institutionId) && docId == 'judgeInvite' && isSuperAdmin();
+      }
+
+      // ---- Judge / Reviewer Invite Code Redemptions (Immutable one-time per UID, Super-Admin readable only) ----
+      match /judgeRedemptions/{userId} {
+        allow get, list: if isValidInstitutionId(institutionId) && isSuperAdmin();
+        allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(userId) &&
+          isOwner(userId) && canApplyToUniversity(institutionId) &&
+          isValidJudgeRedemption(incoming()) &&
+          incoming().uid == userId &&
+          incoming().institutionId == institutionId &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
-        allow update: if isValidInstitutionId(institutionId) && docId == 'bootstrap' &&
-          isUniversityAdmin(institutionId) && isValidSystemBootstrap(incoming()) &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'seededBy', 'updatedAt']);
-        allow delete: if false;
+          exists(/databases/$(database)/documents/universities/$(institutionId)/system/judgeInvite) &&
+          get(/databases/$(database)/documents/universities/$(institutionId)/system/judgeInvite).data.enabled == true &&
+          get(/databases/$(database)/documents/universities/$(institutionId)/system/judgeInvite).data.codeHash == incoming().proofHash;
+        allow update: if false;
+        allow delete: if isValidInstitutionId(institutionId) && isValidId(userId) && isSuperAdmin();
       }
 
       // University-Isolated Campus Profiles
@@ -790,7 +878,9 @@ service cloud.firestore {
             incoming().studentUid == request.auth.uid &&
             incoming().createdAt == request.time && (
               isUniversityAdmin(institutionId) ||
-              getAfter(/databases/$(database)/documents/universities/$(institutionId)/verifications/$(verificationId)).data.studentUid == request.auth.uid
+              (existsAfter(/databases/$(database)/documents/universities/$(institutionId)/verifications/$(verificationId)) &&
+                getAfter(/databases/$(database)/documents/universities/$(institutionId)/verifications/$(verificationId)).data.studentUid == request.auth.uid &&
+                getAfter(/databases/$(database)/documents/universities/$(institutionId)/verifications/$(verificationId)).data.status == 'pending')
             );
           allow update: if false;
           allow delete: if isValidInstitutionId(institutionId) && isValidId(verificationId) &&

@@ -3,6 +3,7 @@ import { Institution, PageRoute } from '../data/campusData';
 import {
   AdminEntry,
   AdminRequestRecord,
+  redeemJudgeInviteCode,
   submitAdminOnboardingRequest,
   subscribeOwnAdminRequest,
   subscribeUniversityAdminRecord,
@@ -63,6 +64,12 @@ export function AdminLoginView({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
+
+  // ---- Judge / Reviewer Invite Code Redemption (Temporary for Project Evaluation) ----
+  const [showJudgeBox, setShowJudgeBox] = useState(false);
+  const [judgeCodeInput, setJudgeCodeInput] = useState('');
+  const [redeemingJudgeCode, setRedeemingJudgeCode] = useState(false);
+  const [judgeCodeError, setJudgeCodeError] = useState<string | null>(null);
 
   useEffect(() => {
     if (institutionLocked && !isSuperAdmin) {
@@ -138,6 +145,35 @@ export function AdminLoginView({
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleRedeemJudgeCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!uid || !signedInEmail || !judgeCodeInput.trim()) return;
+    setJudgeCodeError(null);
+    setRedeemingJudgeCode(true);
+    try {
+      await redeemJudgeInviteCode(
+        selectedInstId,
+        uid,
+        {
+          name: fullName.trim() || signedInName || 'Project Reviewer',
+          email: signedInEmail,
+        },
+        judgeCodeInput
+      );
+      setJudgeCodeInput('');
+      setShowJudgeBox(false);
+      onEnterAdminPanel(selectedInstId);
+    } catch (err: unknown) {
+      setJudgeCodeError(
+        err instanceof Error
+          ? err.message
+          : 'Invalid or inactive invite code. Please check the code and try again.'
+      );
+    } finally {
+      setRedeemingJudgeCode(false);
     }
   };
 
@@ -446,6 +482,61 @@ export function AdminLoginView({
                     </button>
                   </div>
                 </form>
+              )}
+
+              {/* Judge / Reviewer Invite Code Redemption (hidden by default; zero hardcoded secrets) */}
+              {!checkingRole && !hasAdminAccess && (
+                <div className="pt-gutter-sm border-t border-light-outline-variant flex flex-col gap-gutter-sm">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowJudgeBox((v) => !v);
+                      setJudgeCodeError(null);
+                    }}
+                    className="inline-flex items-center justify-between gap-2 text-left font-label text-label-md text-light-primary hover:underline cursor-pointer"
+                  >
+                    <span>Have a Judge / Reviewer invite code?</span>
+                    <span className="material-symbols-outlined text-title-sm" aria-hidden="true">
+                      {showJudgeBox ? 'expand_less' : 'expand_more'}
+                    </span>
+                  </button>
+
+                  {showJudgeBox && (
+                    <form
+                      onSubmit={(e) => void handleRedeemJudgeCode(e)}
+                      className="p-gutter-md rounded bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-gutter-sm"
+                    >
+                      <label className="flex flex-col gap-1">
+                        <span className="font-label text-label-md text-navy-900">
+                          Reviewer invite code ({selectedInst.shortName})
+                        </span>
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          required
+                          value={judgeCodeInput}
+                          onChange={(e) => setJudgeCodeInput(e.target.value)}
+                          placeholder="Enter private invite code"
+                          className="w-full px-3 py-2 rounded bg-light-surface border border-light-outline-variant font-mono text-body-md text-light-on-surface"
+                        />
+                      </label>
+                      {judgeCodeError && (
+                        <p role="alert" className="font-body text-body-sm text-danger">
+                          {judgeCodeError}
+                        </p>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={redeemingJudgeCode || !judgeCodeInput.trim()}
+                        className="w-full px-gutter-md py-2 rounded bg-navy-900 text-on-navy-900 hover:bg-light-primary font-label text-label-md disabled:opacity-50 cursor-pointer"
+                      >
+                        {redeemingJudgeCode
+                          ? 'Verifying invite code...'
+                          : `Unlock ${selectedInst.shortName} Admin Panel`}
+                      </button>
+                    </form>
+                  )}
+                </div>
               )}
             </div>
           )}

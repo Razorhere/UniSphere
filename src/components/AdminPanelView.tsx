@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ClubItem, Institution, PageRoute, ResourceItem, UserProfile } from '../data/campusData';
 import {
+  activateJudgeInviteCode,
   AdminEntry,
   AdminRequestRecord,
   approveOrRejectResource,
@@ -9,15 +10,19 @@ import {
   decideAdminRequest,
   decideVerification,
   deleteResource,
+  disableJudgeInviteCode,
   formatFileSize,
+  generateStrongJudgeCode,
   getResourceAttachment,
   getVerificationIdCard,
   isInlinePreviewableMime,
+  JudgeInviteStatus,
   readFileAsResourceAttachment,
   RESOURCE_FILE_ACCEPT,
   ResourceAttachmentPayload,
   revokeUniversityAdmin,
   saveResource,
+  subscribeJudgeInviteStatus,
   triggerAttachmentDownload,
   updateClubManagerByAdmin,
   VerificationRecord,
@@ -97,6 +102,29 @@ export function AdminPanelView({
   const [verPreviewUrl, setVerPreviewUrl] = useState<string | null>(null);
   const [processingAdminReqUid, setProcessingAdminReqUid] = useState<string | null>(null);
 
+  // ---- Judge / Reviewer Invite Code (Super-Admin only — safe to delete after judging) ----
+  const [judgeInviteStatus, setJudgeInviteStatus] = useState<JudgeInviteStatus>({
+    enabled: false,
+    updatedAtLabel: '',
+  });
+  const [judgeCodeDraft, setJudgeCodeDraft] = useState('');
+  const [showJudgeDraft, setShowJudgeDraft] = useState(false);
+  const [applyAllCampuses, setApplyAllCampuses] = useState(true);
+  const [savingJudgeCode, setSavingJudgeCode] = useState(false);
+  const [lastActivatedCode, setLastActivatedCode] = useState<string | null>(null);
+  const [copiedJudgeCode, setCopiedJudgeCode] = useState(false);
+
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    return subscribeJudgeInviteStatus(instId, setJudgeInviteStatus);
+  }, [isSuperAdmin, instId]);
+
+  useEffect(() => {
+    if (!lastActivatedCode) return;
+    const timer = setTimeout(() => setLastActivatedCode(null), 120000);
+    return () => clearTimeout(timer);
+  }, [lastActivatedCode]);
+
   useEffect(() => {
     if (!modPreviewId || !modAttachmentCache[modPreviewId]) {
       setModPreviewUrl(null);
@@ -136,6 +164,9 @@ export function AdminPanelView({
   const pendingResources = resources.filter((r) => r.status === 'pending');
   const publishedByAdmin = resources.filter((r) => r.status === 'published' || r.status === 'approved');
   const verifiedMemberCount = members.filter((m) => m.verified).length;
+  const isJudgeReviewer =
+    !isSuperAdmin &&
+    campusAdmins.some((entry) => entry.uid === adminUid && entry.grantedBy === 'judge-invite');
 
   const managerOptions = members.map((m) => ({
     uid: m.id,
@@ -176,6 +207,67 @@ export function AdminPanelView({
       );
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not revoke admin access.');
+    }
+  };
+
+  // ---- Judge / Reviewer Invite Code Handlers ----
+  const handleActivateJudgeCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin) return;
+    const cleaned = judgeCodeDraft.trim();
+    if (cleaned.length < 12) {
+      setErrorMsg('Judge invite code must be at least 12 characters long.');
+      return;
+    }
+    setSavingJudgeCode(true);
+    setErrorMsg(null);
+    try {
+      const targetInsts = applyAllCampuses ? institutions.map((i) => i.id) : [instId];
+      await activateJudgeInviteCode(targetInsts, adminUid, cleaned);
+      setLastActivatedCode(cleaned);
+      setCopiedJudgeCode(false);
+      setJudgeCodeDraft('');
+      setShowJudgeDraft(false);
+      showBanner(
+        applyAllCampuses
+          ? 'Judge invite code activated (hashed & hidden) across all campuses.'
+          : `Judge invite code activated (hashed & hidden) for ${activeInstitution.shortName}.`
+      );
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not activate judge invite code.');
+    } finally {
+      setSavingJudgeCode(false);
+    }
+  };
+
+  const handleDisableJudgeCode = async () => {
+    if (!isSuperAdmin) return;
+    setSavingJudgeCode(true);
+    setErrorMsg(null);
+    try {
+      const targetInsts = applyAllCampuses ? institutions.map((i) => i.id) : [instId];
+      await disableJudgeInviteCode(targetInsts, adminUid);
+      setLastActivatedCode(null);
+      showBanner(
+        applyAllCampuses
+          ? 'Judge invite code disabled across all campuses.'
+          : `Judge invite code disabled for ${activeInstitution.shortName}.`
+      );
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not disable judge invite code.');
+    } finally {
+      setSavingJudgeCode(false);
+    }
+  };
+
+  const handleCopyJudgeCode = async () => {
+    if (!lastActivatedCode) return;
+    try {
+      await navigator.clipboard.writeText(lastActivatedCode);
+      setCopiedJudgeCode(true);
+      setTimeout(() => setCopiedJudgeCode(false), 2500);
+    } catch {
+      setCopiedJudgeCode(false);
     }
   };
 
@@ -676,6 +768,135 @@ export function AdminPanelView({
             </article>
           </section>
 
+          {/* Super-Admin Only: Temporary Judge / Reviewer Invite Code */}
+          {isSuperAdmin && (
+            <section className="bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-light-outline-variant pb-gutter-sm">
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-title text-title-lg text-navy-900">
+                      Judge / Reviewer Invite Code
+                    </h2>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-label text-label-md ${
+                        judgeInviteStatus.enabled
+                          ? 'bg-success-container text-on-success-container'
+                          : 'bg-light-surface-container-high text-light-on-surface-variant'
+                      }`}
+                    >
+                      {judgeInviteStatus.enabled ? 'Active (hashed & hidden)' : 'Inactive'}
+                    </span>
+                  </div>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    Only a one-way cryptographic hash is stored in Firestore (readable by Super-Admin only). The secret code never appears in source code or on the website.
+                  </p>
+                </div>
+
+                {judgeInviteStatus.enabled && (
+                  <button
+                    type="button"
+                    disabled={savingJudgeCode}
+                    onClick={() => void handleDisableJudgeCode()}
+                    className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-danger hover:bg-danger-container font-label text-label-md disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  >
+                    Disable code
+                  </button>
+                )}
+              </div>
+
+              {lastActivatedCode && (
+                <div className="p-3 rounded bg-soft-blue border border-light-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <span className="font-label text-label-md text-navy-900">
+                      Copy your private Judge Invite Code now (shown once):
+                    </span>
+                    <span className="font-mono text-title-sm text-navy-900 break-all">
+                      {lastActivatedCode}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-gutter-xs shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyJudgeCode()}
+                      className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md hover:bg-navy-900 cursor-pointer whitespace-nowrap"
+                    >
+                      {copiedJudgeCode ? 'Copied!' : 'Copy code'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLastActivatedCode(null)}
+                      className="px-2.5 py-1.5 rounded bg-light-surface border border-light-outline-variant text-navy-900 font-label text-label-md cursor-pointer"
+                    >
+                      Hide
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={(e) => void handleActivateJudgeCode(e)} className="flex flex-col gap-gutter-sm">
+                <div className="flex flex-col sm:flex-row gap-gutter-sm">
+                  <div className="relative flex-1">
+                    <input
+                      type={showJudgeDraft ? 'text' : 'password'}
+                      autoComplete="off"
+                      minLength={12}
+                      maxLength={64}
+                      value={judgeCodeDraft}
+                      onChange={(e) => setJudgeCodeDraft(e.target.value)}
+                      placeholder="Enter a secret code (min 12 chars) or click Generate"
+                      className="w-full px-3 py-2 pr-16 rounded bg-light-surface-container-low border border-light-outline-variant font-mono text-body-md text-light-on-surface"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowJudgeDraft((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 font-label text-label-sm text-light-primary hover:underline cursor-pointer"
+                    >
+                      {showJudgeDraft ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setJudgeCodeDraft(generateStrongJudgeCode());
+                      setShowJudgeDraft(true);
+                    }}
+                    className="px-3 py-2 rounded bg-light-surface border border-light-outline-variant text-navy-900 hover:bg-soft-blue font-label text-label-md cursor-pointer whitespace-nowrap"
+                  >
+                    Generate secure code
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingJudgeCode || judgeCodeDraft.trim().length < 12}
+                    className="px-4 py-2 rounded bg-navy-900 text-on-navy-900 hover:bg-light-primary font-label text-label-md disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    {savingJudgeCode
+                      ? 'Saving...'
+                      : judgeInviteStatus.enabled
+                        ? 'Rotate code'
+                        : 'Activate code'}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 font-body text-body-sm text-light-on-surface-variant cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={applyAllCampuses}
+                      onChange={(e) => setApplyAllCampuses(e.target.checked)}
+                      className="rounded border-light-outline-variant"
+                    />
+                    <span>Apply to all campuses ({institutions.map((i) => i.shortName).join(' & ')})</span>
+                  </label>
+                  {judgeInviteStatus.enabled && judgeInviteStatus.updatedAtLabel && (
+                    <span className="font-body text-body-sm text-light-on-surface-variant">
+                      Last updated: {judgeInviteStatus.updatedAtLabel}
+                    </span>
+                  )}
+                </div>
+              </form>
+            </section>
+          )}
+
           {/* Teacher & Admin Onboarding Approvals + Approved Teachers Roster */}
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
             <article className="lg:col-span-7 bg-light-surface border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
@@ -717,24 +938,30 @@ export function AdminPanelView({
                           {req.email}
                         </span>
                       </div>
-                      <div className="flex items-center gap-gutter-xs shrink-0">
-                        <button
-                          type="button"
-                          disabled={processingAdminReqUid === req.uid}
-                          onClick={() => void handleAdminRequestDecision(req, 'approved')}
-                          className="px-3 py-1.5 rounded bg-success text-on-success font-label text-label-md hover:opacity-90 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                        >
-                          Approve as Admin
-                        </button>
-                        <button
-                          type="button"
-                          disabled={processingAdminReqUid === req.uid}
-                          onClick={() => void handleAdminRequestDecision(req, 'rejected')}
-                          className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                        >
-                          Decline
-                        </button>
-                      </div>
+                      {isJudgeReviewer ? (
+                        <span className="font-label text-label-sm text-light-on-surface-variant shrink-0">
+                          Faculty admin only
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-gutter-xs shrink-0">
+                          <button
+                            type="button"
+                            disabled={processingAdminReqUid === req.uid}
+                            onClick={() => void handleAdminRequestDecision(req, 'approved')}
+                            className="px-3 py-1.5 rounded bg-success text-on-success font-label text-label-md hover:opacity-90 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                          >
+                            Approve as Admin
+                          </button>
+                          <button
+                            type="button"
+                            disabled={processingAdminReqUid === req.uid}
+                            onClick={() => void handleAdminRequestDecision(req, 'rejected')}
+                            className="px-3 py-1.5 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -770,13 +997,19 @@ export function AdminPanelView({
                         </span>
                       </div>
                       {entry.uid !== adminUid ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleRevokeAdmin(entry)}
-                          className="px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          Revoke
-                        </button>
+                        isJudgeReviewer ? (
+                          <span className="font-label text-label-sm text-light-on-surface-variant shrink-0">
+                            Faculty admin
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleRevokeAdmin(entry)}
+                            className="px-2.5 py-1 rounded bg-light-surface border border-light-outline-variant text-danger font-label text-label-md hover:bg-danger-container cursor-pointer shrink-0 whitespace-nowrap"
+                          >
+                            Revoke
+                          </button>
+                        )
                       ) : (
                         <span className="font-label text-label-md text-light-primary shrink-0">You</span>
                       )}

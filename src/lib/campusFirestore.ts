@@ -3174,3 +3174,177 @@ export async function decideVerification(
     );
   }
 }
+
+// ---- Judge / Reviewer Invite Code (Temporary for Project Evaluation — safe to delete after judging) ----
+
+export interface JudgeInviteStatus {
+  enabled: boolean;
+  updatedAtLabel: string;
+}
+
+export function generateStrongJudgeCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  const chars = Array.from(bytes, (b) => alphabet[b % alphabet.length]);
+  return `UNI-${chars.slice(0, 4).join('')}-${chars.slice(4, 8).join('')}-${chars.slice(8, 12).join('')}`;
+}
+
+async function hashJudgeInviteCode(institutionId: string, rawCode: string): Promise<string> {
+  const normalized = rawCode.trim();
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(normalized),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  );
+  const derivedBits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: enc.encode(`unisphere-judge-pbkdf2-v1:${institutionId}`),
+      iterations: 120000,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  return Array.from(new Uint8Array(derivedBits))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function subscribeJudgeInviteStatus(
+  institutionId: string,
+  onData: (status: JudgeInviteStatus) => void
+) {
+  return onSnapshot(
+    uniDoc(institutionId, 'system', 'judgeInvite'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData({ enabled: false, updatedAtLabel: '' });
+        return;
+      }
+      const d = snap.data();
+      const ts = toMillis(d.updatedAt);
+      onData({
+        enabled: Boolean(d.enabled),
+        updatedAtLabel: ts ? new Date(ts).toLocaleString() : '',
+      });
+    },
+    () => {
+      onData({ enabled: false, updatedAtLabel: '' });
+    }
+  );
+}
+
+export async function activateJudgeInviteCode(
+  institutionIds: string[],
+  adminUid: string,
+  rawCode: string
+): Promise<void> {
+  const cleaned = rawCode.trim();
+  if (cleaned.length < 12) {
+    throw new Error('Invite code must be at least 12 characters long.');
+  }
+
+  for (const instId of institutionIds) {
+    const codeHash = await hashJudgeInviteCode(instId, cleaned);
+    const ref = uniDoc(instId, 'system', 'judgeInvite');
+    const existingSnap = await getDoc(ref);
+    try {
+      if (existingSnap.exists()) {
+        await updateDoc(ref, {
+          enabled: true,
+          codeHash,
+          updatedBy: adminUid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          enabled: true,
+          codeHash,
+          updatedBy: adminUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        existingSnap.exists() ? OperationType.UPDATE : OperationType.CREATE,
+        `universities/${instId}/system/judgeInvite`
+      );
+    }
+  }
+}
+
+export async function disableJudgeInviteCode(
+  institutionIds: string[],
+  adminUid: string
+): Promise<void> {
+  for (const instId of institutionIds) {
+    const ref = uniDoc(instId, 'system', 'judgeInvite');
+    const existingSnap = await getDoc(ref);
+    if (!existingSnap.exists()) continue;
+    try {
+      await updateDoc(ref, {
+        enabled: false,
+        codeHash: '',
+        updatedBy: adminUid,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `universities/${instId}/system/judgeInvite`
+      );
+    }
+  }
+}
+
+export async function redeemJudgeInviteCode(
+  institutionId: string,
+  uid: string,
+  userInfo: { name: string; email: string },
+  rawCode: string
+): Promise<void> {
+  const cleaned = rawCode.trim();
+  if (cleaned.length < 12) {
+    throw new Error('Invalid or inactive invite code. Please check the code and try again.');
+  }
+
+  const proofHash = await hashJudgeInviteCode(institutionId, cleaned);
+  const batch = writeBatch(db);
+  batch.set(uniDoc(institutionId, 'judgeRedemptions', uid), {
+    uid,
+    institutionId,
+    proofHash,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(uniDoc(institutionId, 'admins', uid), {
+    uid,
+    institutionId,
+    name: clampStr(userInfo.name, 80, 'Project Reviewer'),
+    email: clampStr(userInfo.email, 160, 'reviewer@unisphere.app'),
+    department: 'Administration & Dean Office',
+    designation: 'Project Reviewer / Judge',
+    employeeId: 'JUDGE-REVIEWER',
+    grantedBy: 'judge-invite',
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'permission-denied' || msg.includes('permission') || msg.includes('insufficient')) {
+      throw new Error('Invalid or inactive invite code. Please check the code and try again.');
+    }
+    throw new Error('Unable to verify invite code right now. Please try again.');
+  }
+}
+

@@ -211,7 +211,11 @@
     },
     "/universities/{institutionId}/system/{docId}": {
       "schema": { "type": "object" },
-      "description": "Per-university one-time seed sentinel (docId == 'bootstrap')."
+      "description": "Per-university system documents: bootstrap seed sentinel and Super-Admin-only hashed judgeInvite config."
+    },
+    "/universities/{institutionId}/judgeRedemptions/{userId}": {
+      "schema": { "type": "object" },
+      "description": "Super-Admin-only audit log of verified Judge Invite Code redemptions."
     },
     "/universities/{institutionId}/profiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfile" },

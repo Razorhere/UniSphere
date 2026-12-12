@@ -117,6 +117,10 @@ async function purgeUser(uid) {
       `universities/${instId}/adminRequests/${uid}`,
       uni.collection('adminRequests').doc(uid)
     );
+    count += await deleteSingleDoc(
+      `universities/${instId}/judgeRedemptions/${uid}`,
+      uni.collection('judgeRedemptions').doc(uid)
+    );
 
     count += await deleteQueryDocs(
       `universities/${instId}/connections`,
