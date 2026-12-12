@@ -315,6 +315,12 @@ function clampStr(value: string | undefined | null, maxLen: number, fallback = '
   return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
 }
 
+function isPermissionDeniedError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code || '';
+  const msg = err instanceof Error ? err.message.toLowerCase() : '';
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions');
+}
+
 function clampSafeUrl(value: string | undefined | null, maxLen = 500): string {
   const cleaned = (value ?? '').trim();
   if (!cleaned || cleaned.length > maxLen) return '';
@@ -481,6 +487,52 @@ export async function ensureUserPrivateAccount(
       savedOpportunityIds: Array.isArray(d.savedOpportunityIds) ? d.savedOpportunityIds.map(String) : [],
     },
   };
+}
+
+export function subscribePrivateAccount(
+  uid: string,
+  fallbackEmail: string,
+  isSuperAdmin: boolean,
+  onData: (account: PrivateAccountSettings | null) => void
+) {
+  return onSnapshot(
+    doc(db, 'users', uid, 'private', 'account'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = snap.data();
+      const validInst = d.institutionId === 'nitd' ? 'nitd' : 'bcet';
+      const accountType: 'student' | 'teacher' = isSuperAdmin
+        ? 'teacher'
+        : d.accountType === 'teacher'
+          ? 'teacher'
+          : 'student';
+      onData({
+        uid: String(d.uid || uid),
+        email: String(d.email || fallbackEmail),
+        institutionId: validInst,
+        institutionLocked: typeof d.institutionLocked === 'boolean' ? d.institutionLocked : false,
+        accountType,
+        themeMode: (d.themeMode as ThemeMode) || 'light',
+        autoDarkAfter8pm: Boolean(d.autoDarkAfter8pm ?? true),
+        showProfileInDirectory: Boolean(d.showProfileInDirectory ?? true),
+        allowDirectMessages: Boolean(d.allowDirectMessages ?? false),
+        emailNotifications: Boolean(d.emailNotifications ?? true),
+        savedOpportunityIds: Array.isArray(d.savedOpportunityIds)
+          ? d.savedOpportunityIds.map(String)
+          : [],
+      });
+    },
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData(null);
+        return;
+      }
+      handleFirestoreError(err, OperationType.GET, `users/${uid}/private/account`);
+    }
+  );
 }
 
 // ---- Stage 2: University-Scoped Profile Bootstrap ----
@@ -998,8 +1050,13 @@ export function subscribeOwnAdminRequest(
         reviewedBy: String(d.reviewedBy || ''),
       });
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.GET, `universities/${institutionId}/adminRequests/${uid}`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData(null);
+        return;
+      }
+      handleFirestoreError(err, OperationType.GET, `universities/${institutionId}/adminRequests/${uid}`);
+    }
   );
 }
 
@@ -1031,8 +1088,13 @@ export function subscribeUniversityAdminRequests(
         .map(({ _ts: _, ...rest }) => rest);
       onData(list);
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/adminRequests`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/adminRequests`);
+    }
   );
 }
 
@@ -1059,7 +1121,13 @@ export function subscribeUniversityAdmins(
       });
       onData(list);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/admins`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/admins`);
+    }
   );
 }
 
@@ -1274,7 +1342,13 @@ export function subscribeCampusProfiles(
     (snap) => {
       onData(snap.docs.map((docSnap) => mapProfileDoc(docSnap.id, docSnap.data())));
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/profiles`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/profiles`);
+    }
   );
 }
 
@@ -1302,7 +1376,13 @@ export function subscribeSubjects(institutionId: string, onData: (items: Subject
         .map(({ _ts: _, ...rest }) => rest);
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/subjects`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/subjects`);
+    }
   );
 }
 
@@ -1335,8 +1415,13 @@ export function subscribeTimetableSlots(
         .map(({ _ts: _, ...rest }) => rest);
       onData(items);
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/timetableSlots`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/timetableSlots`);
+    }
   );
 }
 
@@ -1370,8 +1455,13 @@ export function subscribeAssignments(
         .map(({ _ts: _, ...rest }) => rest);
       onData(items);
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/assignments`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/assignments`);
+    }
   );
 }
 
@@ -1405,8 +1495,13 @@ export function subscribeAnnouncements(
         .map(({ _ts: _, ...rest }) => rest);
       onData(items);
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/announcements`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/announcements`);
+    }
   );
 }
 
@@ -1428,7 +1523,13 @@ export function subscribeUserTasks(uid: string, onData: (items: ChecklistTask[])
         })
       );
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/tasks`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `users/${uid}/tasks`);
+    }
   );
 }
 
@@ -1457,7 +1558,13 @@ export function subscribeUserNotifications(uid: string, onData: (items: Notifica
         })
       );
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/notifications`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `users/${uid}/notifications`);
+    }
   );
 }
 
@@ -1498,8 +1605,14 @@ export function subscribeCalendarEvents(
       campusList = snap.docs.map(mapEv);
       emit();
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/calendarEvents`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        campusList = [];
+        emit();
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/calendarEvents`);
+    }
   );
 
   const unsubPersonal = onSnapshot(
@@ -1508,8 +1621,14 @@ export function subscribeCalendarEvents(
       personalList = snap.docs.map(mapEv);
       emit();
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/calendarEvents`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        personalList = [];
+        emit();
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/calendarEvents`);
+    }
   );
 
   return () => {
@@ -1559,8 +1678,13 @@ export function subscribeResources(
           .map(({ _ts: _, ...rest }) => rest);
         onData(list);
       },
-      (err) =>
-        handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/resources`)
+      (err) => {
+        if (isPermissionDeniedError(err)) {
+          onData([]);
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/resources`);
+      }
     );
   }
 
@@ -1584,8 +1708,14 @@ export function subscribeResources(
       publicRes = snap.docs.map(mapRes);
       emit();
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/resources`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        publicRes = [];
+        emit();
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/resources`);
+    }
   );
 
   const unsubMine = onSnapshot(
@@ -1594,8 +1724,14 @@ export function subscribeResources(
       myRes = snap.docs.map(mapRes);
       emit();
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/resources`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        myRes = [];
+        emit();
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/resources`);
+    }
   );
 
   return () => {
@@ -1653,7 +1789,13 @@ export function subscribeClubs(
       );
       onData(enriched);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/clubs`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/clubs`);
+    }
   );
 }
 
@@ -1686,12 +1828,17 @@ export function subscribeClubAnnouncements(
         })
       );
     },
-    (err) =>
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
       handleFirestoreError(
         err,
         OperationType.LIST,
         `universities/${institutionId}/clubs/${clubId}/announcements`
-      )
+      );
+    }
   );
 }
 
@@ -1723,12 +1870,17 @@ export function subscribeClubSubGroups(
         })
       );
     },
-    (err) =>
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
       handleFirestoreError(
         err,
         OperationType.LIST,
         `universities/${institutionId}/clubs/${clubId}/subgroups`
-      )
+      );
+    }
   );
 }
 
@@ -1767,12 +1919,17 @@ export function subscribeClubMessages(
         })
       );
     },
-    (err) =>
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
       handleFirestoreError(
         err,
         OperationType.LIST,
         `universities/${institutionId}/clubs/${clubId}/subgroups/${groupId}/messages`
-      )
+      );
+    }
   );
 }
 
@@ -1802,8 +1959,13 @@ export function subscribeConnections(
         })
       );
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/connections`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/connections`);
+    }
   );
 }
 
@@ -1848,8 +2010,13 @@ export function subscribeConversations(
         .map(({ _ts: _, ...rest }) => rest);
       onData(list);
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/conversations`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/conversations`);
+    }
   );
 }
 
@@ -1882,12 +2049,17 @@ export function subscribeDirectMessages(
         })
       );
     },
-    (err) =>
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
       handleFirestoreError(
         err,
         OperationType.LIST,
         `universities/${institutionId}/conversations/${conversationId}/messages`
-      )
+      );
+    }
   );
 }
 
@@ -1927,8 +2099,13 @@ export function subscribeOpportunities(
         .map(({ _ts: _, ...rest }) => rest);
       onData(list);
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/opportunities`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/opportunities`);
+    }
   );
 }
 
@@ -1966,8 +2143,13 @@ export function subscribeVerifications(
         .map(({ _ts: _, ...rest }) => rest);
       onData(list);
     },
-    (err) =>
-      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/verifications`)
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        onData([]);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `universities/${institutionId}/verifications`);
+    }
   );
 }
 
@@ -3314,6 +3496,13 @@ export async function redeemJudgeInviteCode(
   const cleaned = rawCode.trim();
   if (cleaned.length < 12) {
     throw new Error('Invalid or inactive invite code. Please check the code and try again.');
+  }
+
+  const existingRedemption = await getDoc(uniDoc(institutionId, 'judgeRedemptions', uid));
+  if (existingRedemption.exists()) {
+    throw new Error(
+      'Your Judge / Reviewer access has been revoked. You can no longer use a judge invite code with this account.'
+    );
   }
 
   const proofHash = await hashJudgeInviteCode(institutionId, cleaned);

@@ -780,9 +780,10 @@ service cloud.firestore {
         allow delete: if isValidInstitutionId(institutionId) && docId == 'judgeInvite' && isSuperAdmin();
       }
 
-      // ---- Judge / Reviewer Invite Code Redemptions (Immutable one-time per UID, Super-Admin readable only) ----
+      // ---- Judge / Reviewer Invite Code Redemptions (Immutable one-time per UID, Super-Admin list only) ----
       match /judgeRedemptions/{userId} {
-        allow get, list: if isValidInstitutionId(institutionId) && isSuperAdmin();
+        allow get: if isValidInstitutionId(institutionId) && isValidId(userId) && (isSuperAdmin() || isOwner(userId));
+        allow list: if isValidInstitutionId(institutionId) && isSuperAdmin();
         allow create: if isVerifiedUser() && isValidInstitutionId(institutionId) && isValidId(userId) &&
           isOwner(userId) && canApplyToUniversity(institutionId) &&
           isValidJudgeRedemption(incoming()) &&

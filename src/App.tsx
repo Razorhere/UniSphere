@@ -74,6 +74,7 @@ import {
   subscribeConversations,
   subscribeDirectMessages,
   subscribeOpportunities,
+  subscribePrivateAccount,
   subscribeResources,
   subscribeSubjects,
   subscribeTimetableSlots,
@@ -209,11 +210,25 @@ export default function App() {
   const [addEventModalOpen, setAddEventModalOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
 
-  const isAdmin = isSuperAdmin || Boolean(universityAdminRecord);
   const institutionId = activeInstitution.id;
-  const institutionLocked = Boolean(privateAccount?.institutionLocked);
+  const isAdmin =
+    isSuperAdmin ||
+    Boolean(
+      firebaseUser &&
+        universityAdminRecord &&
+        universityAdminRecord.uid === firebaseUser.uid &&
+        universityAdminRecord.institutionId === institutionId
+    );
+  const privateAccountMatchesUser = Boolean(
+    firebaseUser && privateAccount && privateAccount.uid === firebaseUser.uid
+  );
+  const institutionLocked = Boolean(privateAccountMatchesUser && privateAccount?.institutionLocked);
   const canAccessUniversityData = Boolean(
-    firebaseUser && privateAccount && (isSuperAdmin || privateAccount.institutionLocked)
+    privateAccountMatchesUser &&
+      privateAccount &&
+      (isSuperAdmin ||
+        isAdmin ||
+        (privateAccount.institutionLocked && privateAccount.institutionId === institutionId))
   );
 
   // Apply Light / Dark / System theme to document root
@@ -248,6 +263,7 @@ export default function App() {
     }
 
     let cancelled = false;
+    let unsubPrivate: (() => void) | null = null;
     setAccountReady(false);
 
     (async () => {
@@ -260,10 +276,28 @@ export default function App() {
       const matchedInst = INSTITUTIONS.find((i) => i.id === priv.institutionId) ?? INSTITUTIONS[0];
       setActiveInstitution(matchedInst);
       setAccountReady(true);
+
+      unsubPrivate = subscribePrivateAccount(
+        firebaseUser.uid,
+        firebaseUser.email || '',
+        isSuperAdmin,
+        (livePriv) => {
+          if (cancelled) return;
+          if (!livePriv) {
+            setPrivateAccount(null);
+            setUniversityReady(false);
+            return;
+          }
+          setPrivateAccount(livePriv);
+          setThemeMode(livePriv.themeMode);
+          setAutoDarkAfter8pm(livePriv.autoDarkAfter8pm);
+        }
+      );
     })();
 
     return () => {
       cancelled = true;
+      unsubPrivate?.();
     };
   }, [authReady, firebaseUser, isSuperAdmin]);
 
@@ -274,6 +308,7 @@ export default function App() {
       setAdminRecordChecked(false);
       return;
     }
+    setUniversityAdminRecord(null);
     setAdminRecordChecked(false);
     const unsub = subscribeUniversityAdminRecord(institutionId, firebaseUser.uid, (rec) => {
       setUniversityAdminRecord(rec);
@@ -282,9 +317,59 @@ export default function App() {
     return () => unsub();
   }, [authReady, firebaseUser, accountReady, institutionId]);
 
+  // Redirect gracefully if an active admin's privileges are revoked in real time
+  useEffect(() => {
+    if (route === 'admin' && accountReady && adminRecordChecked && !isAdmin) {
+      setRoute(canAccessUniversityData ? 'dashboard' : 'admin-login');
+    }
+  }, [route, accountReady, adminRecordChecked, isAdmin, canAccessUniversityData]);
+
+  // Keep locked non-admin users aligned with their assigned university so listeners never query another tenant
+  useEffect(() => {
+    if (
+      accountReady &&
+      adminRecordChecked &&
+      privateAccountMatchesUser &&
+      privateAccount &&
+      !isSuperAdmin &&
+      !isAdmin &&
+      privateAccount.institutionLocked &&
+      privateAccount.institutionId !== institutionId
+    ) {
+      const lockedInst = INSTITUTIONS.find((i) => i.id === privateAccount.institutionId);
+      if (lockedInst) {
+        setActiveInstitution(lockedInst);
+      }
+    }
+  }, [
+    accountReady,
+    adminRecordChecked,
+    privateAccountMatchesUser,
+    privateAccount,
+    isSuperAdmin,
+    isAdmin,
+    institutionId,
+  ]);
+
   // Stage 3: Bootstrap Active University Profile & Per-University 1-Example Seed
   useEffect(() => {
-    if (!authReady || !firebaseUser || !accountReady || !adminRecordChecked || !privateAccount) {
+    if (
+      !authReady ||
+      !firebaseUser ||
+      !accountReady ||
+      !adminRecordChecked ||
+      !privateAccount ||
+      !privateAccountMatchesUser
+    ) {
+      return;
+    }
+    if (
+      !isSuperAdmin &&
+      !isAdmin &&
+      privateAccount.institutionLocked &&
+      privateAccount.institutionId !== institutionId
+    ) {
+      setUniversityReady(false);
       return;
     }
 
@@ -315,25 +400,24 @@ export default function App() {
     setActiveConvId(null);
 
     (async () => {
-      // If teacher was approved in this university while unlocked, lock privateAccount as teacher automatically
+      // If teacher was approved in this university while unlocked (or same locked university), mark teacher
       if (
         !isSuperAdmin &&
         universityAdminRecord &&
         (!privateAccount.institutionLocked ||
-          privateAccount.institutionId !== institutionId ||
-          privateAccount.accountType !== 'teacher')
+          (privateAccount.institutionId === institutionId &&
+            privateAccount.accountType !== 'teacher'))
       ) {
-        await updatePrivateSettings(firebaseUser.uid, {
-          institutionId,
-          institutionLocked: true,
-          accountType: 'teacher',
-        });
+        const nextUpdates = !privateAccount.institutionLocked
+          ? {
+              institutionId,
+              institutionLocked: true,
+              accountType: 'teacher' as const,
+            }
+          : { accountType: 'teacher' as const };
+        await updatePrivateSettings(firebaseUser.uid, nextUpdates);
         if (cancelled) return;
-        setPrivateAccount((prev) =>
-          prev
-            ? { ...prev, institutionId, institutionLocked: true, accountType: 'teacher' }
-            : prev
-        );
+        setPrivateAccount((prev) => (prev ? { ...prev, ...nextUpdates } : prev));
       }
 
       const unlockedStudent = !isSuperAdmin && !privateAccount.institutionLocked && !universityAdminRecord;
@@ -382,11 +466,13 @@ export default function App() {
     firebaseUser,
     accountReady,
     adminRecordChecked,
+    privateAccountMatchesUser,
     institutionId,
     isSuperAdmin,
     isAdmin,
     universityAdminRecord?.uid,
     privateAccount?.institutionLocked,
+    privateAccount?.institutionId,
   ]);
 
   // Stage 4a: User-Private Subscriptions (Tasks & Notifications)
@@ -403,7 +489,16 @@ export default function App() {
 
   // Stage 4b: University-Isolated Live Subscriptions
   useEffect(() => {
-    if (!authReady || !firebaseUser || !universityReady || !canAccessUniversityData) return;
+    if (
+      !authReady ||
+      !firebaseUser ||
+      !accountReady ||
+      !adminRecordChecked ||
+      !universityReady ||
+      !canAccessUniversityData
+    ) {
+      return;
+    }
     const uid = firebaseUser.uid;
 
     const unsubs = [
@@ -428,12 +523,24 @@ export default function App() {
     if (isAdmin) {
       unsubs.push(subscribeUniversityAdminRequests(institutionId, setAdminRequests));
       unsubs.push(subscribeUniversityAdmins(institutionId, setCampusAdmins));
+    } else {
+      setAdminRequests([]);
+      setCampusAdmins([]);
     }
 
     return () => {
       unsubs.forEach((unsub) => unsub());
     };
-  }, [authReady, firebaseUser, universityReady, canAccessUniversityData, institutionId, isAdmin]);
+  }, [
+    authReady,
+    firebaseUser,
+    accountReady,
+    adminRecordChecked,
+    universityReady,
+    canAccessUniversityData,
+    institutionId,
+    isAdmin,
+  ]);
 
   // Derived Selected Club & Scoped Announcements / Sub-Group / Message Listeners
   const selectedClub = useMemo(
@@ -597,36 +704,35 @@ export default function App() {
   // Super-Admin only campus switching
   const handleSelectInstitution = async (inst: Institution) => {
     if (!isSuperAdmin && institutionLocked) return;
+    if (firebaseUser) {
+      await updatePrivateSettings(firebaseUser.uid, { institutionId: inst.id });
+      setPrivateAccount((prev) => (prev ? { ...prev, institutionId: inst.id } : prev));
+    }
     setActiveInstitution(inst);
-    if (!firebaseUser) return;
-    setPrivateAccount((prev) => (prev ? { ...prev, institutionId: inst.id } : prev));
-    await updatePrivateSettings(firebaseUser.uid, { institutionId: inst.id });
   };
 
   const handleEnterAdminPanel = async (targetInstId: string) => {
     const matched = INSTITUTIONS.find((i) => i.id === targetInstId) ?? INSTITUTIONS[0];
-    setActiveInstitution(matched);
     if (firebaseUser) {
       if (isSuperAdmin) {
-        setPrivateAccount((prev) => (prev ? { ...prev, institutionId: matched.id } : prev));
         await updatePrivateSettings(firebaseUser.uid, { institutionId: matched.id });
+        setPrivateAccount((prev) => (prev ? { ...prev, institutionId: matched.id } : prev));
       } else if (
         !privateAccount?.institutionLocked ||
-        privateAccount.institutionId !== matched.id ||
-        privateAccount.accountType !== 'teacher'
+        (privateAccount.institutionId === matched.id && privateAccount.accountType !== 'teacher')
       ) {
-        setPrivateAccount((prev) =>
-          prev
-            ? { ...prev, institutionId: matched.id, institutionLocked: true, accountType: 'teacher' }
-            : prev
-        );
-        await updatePrivateSettings(firebaseUser.uid, {
-          institutionId: matched.id,
-          institutionLocked: true,
-          accountType: 'teacher',
-        });
+        const nextUpdates = !privateAccount?.institutionLocked
+          ? {
+              institutionId: matched.id,
+              institutionLocked: true,
+              accountType: 'teacher' as const,
+            }
+          : { accountType: 'teacher' as const };
+        await updatePrivateSettings(firebaseUser.uid, nextUpdates);
+        setPrivateAccount((prev) => (prev ? { ...prev, ...nextUpdates } : prev));
       }
     }
+    setActiveInstitution(matched);
     setRoute('admin');
   };
 
@@ -639,7 +745,11 @@ export default function App() {
     } | null
   ) => {
     if (!firebaseUser) return;
-    const matchedInst = INSTITUTIONS.find((i) => i.id === chosenInstitutionId) ?? INSTITUTIONS[0];
+    const effectiveInstId =
+      !isSuperAdmin && privateAccount?.institutionLocked
+        ? privateAccount.institutionId
+        : chosenInstitutionId;
+    const matchedInst = INSTITUTIONS.find((i) => i.id === effectiveInstId) ?? INSTITUTIONS[0];
     const uid = firebaseUser.uid;
 
     // 1. Lock private account to the selected university first (enables university-isolated rules)
